@@ -64,5 +64,8 @@ pull requests. The rest is Atelier's own.
   Python extension. Variables shows a Python session's names (numbers, strings, lists, dicts,
   functions, objects' attributes, numpy arrays, pandas DataFrames with their columns),
   through `resources/python/krarkode_ipython.py`, an IPython extension of our own that
-  answers the same `positron.variables` comm as Ark. Not yet: Plots for Python
-  (`atelier/PYTHON.md`).
+  answers the same `positron.variables` comm as Ark. matplotlib figures go to Plots
+  (its inline backend's PNGs; the Console prints nothing for them), Plotly figures to
+  the Viewer (the same module renders them to a standalone HTML file, plotly.js
+  inlined, and sends Ark's `show_html_file` on the `positron.ui` comm). Other HTML
+  output (Altair, Bokeh) isn't routed yet (`atelier/PYTHON.md`).

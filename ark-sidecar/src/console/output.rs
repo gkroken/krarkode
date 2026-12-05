@@ -50,6 +50,9 @@ pub(crate) fn format_iopub_content(content: &JupyterMessageContent) -> Option<St
         }
         JupyterMessageContent::DisplayData(display) => {
             debug!("Console: display_data");
+            if IMAGES_TO_PLOTS.load(Ordering::Relaxed) && has_png(&display.data.content) {
+                return None;
+            }
             let text = extract_text_plain(&display.data.content);
             if text.is_some() {
                 return text;
@@ -105,6 +108,18 @@ static R_ERRORS: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn set_r_errors(r: bool) {
     R_ERRORS.store(r, Ordering::Relaxed);
+}
+
+/// Whether images go to the Plots view (the Console panel), so the console prints
+/// nothing for them: not even their text/plain ("<Figure size 640x480 with 1 Axes>").
+static IMAGES_TO_PLOTS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_images_to_plots(on: bool) {
+    IMAGES_TO_PLOTS.store(on, Ordering::Relaxed);
+}
+
+fn has_png(content: &[MediaType]) -> bool {
+    content.iter().any(|m| matches!(m, MediaType::Png(_)))
 }
 
 /// Format an error output with ANSI colors.
@@ -171,6 +186,18 @@ mod tests {
         let content = JupyterMessageContent::ExecuteResult(result);
         let formatted = format_iopub_content(&content);
         assert_eq!(formatted, Some("[1] 42\n".to_string()));
+    }
+
+    #[test]
+    fn images_for_the_plots_view_print_nothing() {
+        let display = runtimelib::DisplayData::new(
+            vec![MediaType::Plain("<Figure size 640x480 with 1 Axes>".to_string()), MediaType::Png("iVBOR".to_string())].into(),
+        );
+        let content = JupyterMessageContent::DisplayData(display);
+        set_images_to_plots(true);
+        assert_eq!(format_iopub_content(&content), None);
+        set_images_to_plots(false);
+        assert!(format_iopub_content(&content).unwrap().contains("Figure"));
     }
 
     #[test]

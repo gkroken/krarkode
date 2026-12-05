@@ -5,12 +5,18 @@
 # Variables: the front end opens a "positron.variables" comm, as with Ark, and sends
 # JSON-RPC requests on it ("list", "inspect"); this answers them, and after each cell
 # sends an "update" with what was assigned or removed.
+#
+# The Viewer: the front end also opens a "positron.ui" comm; on it this sends what Ark
+# sends for htmlwidgets, "show_html_file", for Plotly figures (rendered to a standalone
+# HTML file by a Plotly renderer registered once plotly is imported). matplotlib needs
+# nothing: its inline backend's PNGs go to Plots like any kernel's images.
 
 import sys
 import time
 import types
 
 VARIABLES_TARGET = "positron.variables"
+UI_TARGET = "positron.ui"
 MAX_VARIABLES = 2000
 MAX_CHILDREN = 500
 MAX_VALUE = 200
@@ -104,6 +110,12 @@ def describe(obj):
         return f"{getattr(obj, '__name__', type_name)}{signature}", type_name, "function", 0, False
     if isinstance(obj, type):
         return f"<class '{obj.__module__}.{obj.__qualname__}'>", "type", "class", 0, False
+    if _module_name(obj) == "plotly" and hasattr(obj, "to_plotly_json"):
+        # Its repr is the whole figure as JSON: slow and no use here.
+        traces = len(getattr(obj, "data", ()) or ())
+        title = getattr(getattr(getattr(obj, "layout", None), "title", None), "text", None)
+        value = f"{traces} trace{'s' if traces != 1 else ''}" + (f": {title}" if title else "")
+        return value, f"plotly {type_name}", "other", 0, False
     attrs = _attributes(obj)
     return repr(obj), type_name, "other", len(attrs), len(attrs) > 0
 
@@ -265,8 +277,113 @@ class Variables:
                 pass
 
 
+class Ui:
+    """The positron.ui comms: where show_html_file goes."""
+
+    def __init__(self):
+        self.comms = []
+        self.folder = None
+
+    def open(self, comm, _msg):
+        self.comms.append(comm)
+        comm.on_msg(lambda msg: self.on_msg(comm, msg))
+        comm.on_close(lambda _msg: self.comms.remove(comm) if comm in self.comms else None)
+
+    @staticmethod
+    def on_msg(comm, msg):
+        # Requests Ark answers (render settings and the like): nothing to do here.
+        data = msg.get("content", {}).get("data", {}) or {}
+        if data.get("id") is not None:
+            comm.send({"jsonrpc": "2.0", "id": data["id"], "result": None})
+
+    def show_html(self, html, title):
+        """Writes html to a file of its own and shows it in the Viewer; False if no UI."""
+        if not self.comms:
+            return False
+        import tempfile
+
+        if self.folder is None:
+            self.folder = tempfile.mkdtemp(prefix="krarkode-viewer-")
+        fd, path = tempfile.mkstemp(suffix=".html", dir=self.folder)
+        with open(fd, "w", encoding="utf-8") as f:
+            f.write(html)
+        event = {
+            "jsonrpc": "2.0",
+            "method": "show_html_file",
+            "params": {"path": path, "title": title, "destination": "viewer", "height": 0},
+        }
+        for comm in list(self.comms):
+            try:
+                comm.send(event)
+            except Exception:
+                pass
+        return True
+
+
+def use_viewer_for_plotly(ui):
+    """Once plotly is imported: fig.show() and a figure as a cell's value go to the Viewer."""
+    pio = sys.modules.get("plotly.io")
+    if pio is None or "krarkode" in pio.renderers:
+        return
+    try:
+        from plotly.io._base_renderers import ExternalRenderer
+    except Exception:
+        return
+
+    class ViewerRenderer(ExternalRenderer):
+        def render(self, fig_dict):
+            # plotly.js inlined: the Viewer may be offline, and this file is all it gets.
+            html = pio.to_html(fig_dict, include_plotlyjs=True, full_html=True, default_width="100%", default_height="100%")
+            if not ui.show_html(html, "Plotly"):
+                print("krarkode: no Viewer connected for this figure", file=sys.stderr)
+
+    pio.renderers["krarkode"] = ViewerRenderer()
+    pio.renderers.default = "krarkode"
+
+
+class _AfterImport:
+    """A meta path finder that calls then() once module `name` has been imported."""
+
+    def __init__(self, name, then):
+        self.name = name
+        self.then = then
+
+    def find_spec(self, name, path, target=None):
+        if name != self.name:
+            return None
+        for finder in sys.meta_path:
+            if finder is self or not hasattr(finder, "find_spec"):
+                continue
+            spec = finder.find_spec(name, path, target)
+            if spec is not None:
+                break
+        else:
+            return None
+        loader = spec.loader
+        if loader is None or not hasattr(loader, "exec_module"):
+            return spec
+        run = loader.exec_module
+        then = self.then
+
+        def exec_module(module):
+            run(module)
+            try:
+                then()
+            except Exception:
+                pass
+
+        loader.exec_module = exec_module
+        return spec
+
+
 def load_ipython_extension(shell):
     variables = Variables(shell)
+    ui = Ui()
     shell.kernel.comm_manager.register_target(VARIABLES_TARGET, variables.open)
+    shell.kernel.comm_manager.register_target(UI_TARGET, ui.open)
+    # As soon as plotly.io is imported (also mid-cell), and if it already was.
+    sys.meta_path.insert(0, _AfterImport("plotly.io", lambda: use_viewer_for_plotly(ui)))
+    use_viewer_for_plotly(ui)
     shell.events.register("post_run_cell", variables.post_run)
     shell._krarkode_variables = variables
+    shell._krarkode_ui = ui

@@ -95,6 +95,7 @@ pub(crate) async fn run_repl(
     info!(mode = "repl", language, "Sidecar: starting REPL mode");
     let is_r = language == "r";
     super::output::set_r_errors(is_r);
+    super::output::set_images_to_plots(true);
 
     let ui_rpc = match ui_rpc_socket {
         Some(path) => match UiRpcClient::connect(path).await {
