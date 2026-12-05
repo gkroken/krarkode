@@ -144,7 +144,11 @@ export class CodeExecutor implements vscode.Disposable {
      */
     registerCommands(context: vscode.ExtensionContext): void {
         context.subscriptions.push(
-            vscode.commands.registerCommand('krarkode.runSelection', () => this.runSelection()),
+            // With a string, runs that code: what other extensions pass (Quarto's cells,
+            // through the R extension's r.runSelection, which Atelier forwards here).
+            vscode.commands.registerCommand('krarkode.runSelection', (code?: unknown) =>
+                typeof code === 'string' ? this.runCode(code) : this.runSelection(),
+            ),
             vscode.commands.registerCommand('krarkode.runSelectionRetainCursor', () => this.runSelectionRetainCursor()),
             vscode.commands.registerCommand('krarkode.runSource', () => this.runSource(false)),
             vscode.commands.registerCommand('krarkode.runSourceWithEcho', () => this.runSource(true)),
@@ -169,6 +173,14 @@ export class CodeExecutor implements vscode.Disposable {
     /**
      * Run selected text or current line, then move cursor to next line.
      */
+    /** Runs code given by another extension, starting a session if there is none. */
+    public async runCode(code: string): Promise<void> {
+        if (code.trim() === '') {
+            return;
+        }
+        await this.runTextInArk(code);
+    }
+
     public async runSelection(): Promise<void> {
         await this.runSelectionInArk(true);
     }
