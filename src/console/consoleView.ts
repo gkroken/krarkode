@@ -5,6 +5,7 @@
 import * as vscode from 'vscode';
 import type { FromView, ToView, TranscriptItem, TranscriptOp } from '../html/console/protocol';
 import { defaultSessionName } from '../atelier';
+import type { SessionLanguage } from '../ark/sessionRegistry';
 import { getNonce } from '../util';
 import { ConsoleSession } from './consoleSession';
 import { ReplClient, spawnRepl } from './replClient';
@@ -12,7 +13,7 @@ import { ReplClient, spawnRepl } from './replClient';
 /** What the Console needs from the session manager. */
 export interface ConsoleHost {
     /** Live sessions: their names (ids) and what they are called. */
-    sessions(): Promise<Array<{ id: string; label: string }>>;
+    sessions(): Promise<Array<{ id: string; label: string; language: SessionLanguage }>>;
     rename(name: string): Promise<void>;
     connectionFile(name: string): Promise<string | undefined>;
     sidecarPath(): string;
@@ -22,7 +23,8 @@ export interface ConsoleHost {
     activate(name: string): Promise<void>;
     /** The active session's name, if any. */
     activeName(): string | undefined;
-    newSession(): Promise<void>;
+    /** Starts a session in that language (R when not given). */
+    newSession(language?: SessionLanguage): Promise<void>;
     restart(name: string): Promise<void>;
     stop(name: string): Promise<void>;
     log(message: string): void;
@@ -39,6 +41,7 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
     private active: string | undefined;
     private names: string[] = [];
     private labels = new Map<string, string>();
+    private languages = new Map<string, SessionLanguage>();
     private readonly saveTimers = new Map<string, NodeJS.Timeout>();
     private readonly clients = new Map<string, ReplClient>();
     private readonly connecting = new Map<string, Promise<void>>();
@@ -157,6 +160,10 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
         return true;
     }
 
+    private languageOf(name: string): SessionLanguage {
+        return this.languages.get(name) ?? 'r';
+    }
+
     /** Session names or labels changed: resend the picker. */
     async refresh(): Promise<void> {
         await this.refreshNames();
@@ -200,10 +207,17 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
             return;
         }
         const name = session.name;
+        // A session started a moment ago may not be in the picker's list yet.
+        if (!this.languages.has(name)) {
+            for (const s of await this.host.sessions()) {
+                this.languages.set(s.id, s.language);
+            }
+        }
         const proc = spawnRepl(
             this.host.sidecarPath(),
             connectionFile,
             await this.host.uiRpcSocket(),
+            this.languageOf(name),
             this.host.sidecarEnv(),
             (line) => this.host.log(`console[${name}] ${line}`),
         );
@@ -229,7 +243,7 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
         }
         this.clients.delete(name);
         session.detach();
-        session.info('Restarting R…', 'muted');
+        session.info(`Restarting ${this.languageOf(name) === 'python' ? 'Python' : 'R'}…`, 'muted');
     }
 
     private onOps(name: string, ops: TranscriptOp[]): void {
@@ -260,6 +274,9 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
             const sessions = await this.host.sessions();
             this.names = sessions.map((s) => s.id);
             this.labels = new Map(sessions.map((s) => [s.id, s.label]));
+            for (const s of sessions) {
+                this.languages.set(s.id, s.language);
+            }
         } catch {
             // keep the last list
         }
@@ -313,9 +330,20 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
                 await this.host.activate(message.name);
                 await this.attach(message.name);
                 break;
-            case 'newSession':
-                await this.host.newSession();
+            case 'newSession': {
+                // Like Positron's: which language, when there is a choice.
+                const pick = await vscode.window.showQuickPick(
+                    [
+                        { label: 'R', language: 'r' as const },
+                        { label: 'Python', language: 'python' as const },
+                    ],
+                    { placeHolder: 'Start a new session' },
+                );
+                if (pick) {
+                    await this.host.newSession(pick.language);
+                }
                 break;
+            }
             case 'restart':
                 if (session) {
                     await this.host.restart(session.name);
@@ -345,12 +373,13 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
     private sendState(): void {
         const session = this.active ? this.sessions.get(this.active) : undefined;
         const sessions = [...new Set([...this.names, ...(this.active ? [this.active] : [])])]
-            .map((id) => ({ id, label: this.labels.get(id) ?? id }))
+            .map((id) => ({ id, label: this.labels.get(id) ?? id, language: this.languageOf(id) }))
             .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
         this.post({
             type: 'state',
             sessions,
             active: this.active,
+            language: this.active ? this.languageOf(this.active) : undefined,
             status: session?.status,
             version: session?.version,
             queued: session?.queued ?? 0,

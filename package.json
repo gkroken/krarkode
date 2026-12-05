@@ -399,6 +399,11 @@
         "category": "Krarkode"
       },
       {
+        "command": "krarkode.createPythonSession",
+        "title": "Create Python Session",
+        "category": "Krarkode"
+      },
+      {
         "command": "krarkode.createNamedArkSession",
         "title": "Create Ark Session With Name…",
         "category": "Krarkode"

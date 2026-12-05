@@ -107,8 +107,8 @@ fn run(cli: crate::types::Cli, log_handle: crate::logging::LogReloadHandle) -> R
             Command::Check { timeout_ms, .. } => {
                 run_check(&connection, &session_id, timeout_ms).await?;
             }
-            Command::Repl { ui_rpc_socket, .. } => {
-                run_repl(&connection, &session_id, ui_rpc_socket.as_deref()).await?;
+            Command::Repl { ui_rpc_socket, language, .. } => {
+                run_repl(&connection, &session_id, ui_rpc_socket.as_deref(), &language).await?;
             }
             Command::Console {
                 r_binary_path,

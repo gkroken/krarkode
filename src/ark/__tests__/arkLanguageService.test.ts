@@ -57,6 +57,7 @@ vi.mock('../../util', () => ({
 
 vi.mock('../sessionRegistry', () => ({
     getActiveSessionValidated: vi.fn(async () => undefined),
+    getActiveRSessionValidated: vi.fn(async () => undefined),
     getActiveSessionName: vi.fn(() => undefined),
     getActiveSession: vi.fn(() => undefined),
 }));

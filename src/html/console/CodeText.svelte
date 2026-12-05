@@ -1,8 +1,8 @@
 <script lang="ts">
-    import { tokenize } from './highlight';
+    import { tokenize, type ConsoleLanguage } from './highlight';
 
-    let { code }: { code: string } = $props();
-    const tokens = $derived(tokenize(code));
+    let { code, language = 'r' }: { code: string; language?: ConsoleLanguage } = $props();
+    const tokens = $derived(tokenize(code, language));
 </script>
 
 {#each tokens as token, i (i)}{#if token.kind === 'text'}{token.text}{:else}<span class="tok-{token.kind}">{token.text}</span>{/if}{/each}

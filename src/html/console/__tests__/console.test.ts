@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { applyCarriageReturns, parseAnsi, styleCss } from '../ansi';
 import { isIncomplete, tokenize } from '../highlight';
+import { pythonIndentAfter } from '../pyHighlight';
+import { promptFor } from '../transcript';
 
 describe('parseAnsi', () => {
     test('colours, bold and reset', () => {
@@ -85,5 +87,49 @@ describe('isIncomplete', () => {
         ['x)', false],
     ])('%j → %s', (code, incomplete) => {
         expect(isIncomplete(code)).toBe(incomplete);
+    });
+});
+
+describe('Python input', () => {
+    test.each([
+        ['x = 1', false],
+        ['print("a")', false],
+        ['def f(x):', true],
+        ['def f(x):\n    return x', true],
+        ['def f(x):\n    return x\n', false],
+        ['for i in range(3):\n    print(i)\n', false],
+        ['foo(1,', true],
+        ['"""doc', true],
+        ['s = "a:"', false],
+        ['x = 1 + \\', true],
+        ['@decorator', true],
+        ['d = {"a": 1}', false],
+        ['if x:  # note', true],
+    ])('%j → %s', (code, incomplete) => {
+        expect(isIncomplete(code, 'python')).toBe(incomplete);
+    });
+
+    test('tokens: keywords, strings, numbers, comments, calls', () => {
+        const kinds = tokenize('def f(x): return f"{x}" + 1.5  # c', 'python')
+            .filter((t) => t.kind !== 'text')
+            .map((t) => [t.kind, t.text]);
+        expect(kinds).toEqual([
+            ['keyword', 'def'],
+            ['function', 'f'],
+            ['keyword', 'return'],
+            ['string', 'f"{x}"'],
+            ['operator', '+'],
+            ['number', '1.5'],
+            ['comment', '# c'],
+        ]);
+    });
+
+    test('a ":" indents the next line one level', () => {
+        expect(pythonIndentAfter('    if x:')).toBe('        ');
+        expect(pythonIndentAfter('    y = 1')).toBe('    ');
+    });
+
+    test('prompts', () => {
+        expect([promptFor('python', 0), promptFor('python', 1), promptFor('r', 0), promptFor('r', 1)]).toEqual(['>>>', '...', '>', '+']);
     });
 });

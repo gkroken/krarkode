@@ -13,6 +13,7 @@ import { formatArkRustLog, formatSidecarRustLog, getArkLogLevel } from './arkLog
 import { buildArkAttachScript, buildArkStartupScript, rStringLiteral } from './announceScripts';
 import * as tmuxUtil from './tmuxUtil';
 import type { ConsoleHost, ConsoleView } from '../console/consoleView';
+import { findPythonInterpreter, hasIpykernel, installIpykernel, pythonKernelCommand, pythonStartupScript } from '../python/pythonKernel';
 
 type ArkKernelStatus = 'idle' | 'busy' | 'starting' | 'reconnecting' | 'unknown';
 
@@ -68,6 +69,8 @@ export class ArkSessionManager {
     private readonly rBinaryOf = new Map<string, string | undefined>();
     /** Each session's label, for a restart after the session is gone from the registry. */
     private readonly labelOf = new Map<string, string | undefined>();
+    /** Each session's language and Python, for a restart after it left the registry. */
+    private readonly kernelOf = new Map<string, { language?: sessionRegistry.SessionLanguage; pythonPath?: string }>();
 
     constructor() {
         this.statusBarItem.command = 'krarkode.showArkSessionMenu';
@@ -93,6 +96,9 @@ export class ArkSessionManager {
                     this.setActiveSession(entry);
                 }
             }),
+            vscode.commands.registerCommand('krarkode.createPythonSession', () =>
+                this.createSession(undefined, undefined, 'console', undefined, { language: 'python' }),
+            ),
             vscode.commands.registerCommand('krarkode.createNamedArkSession', async () => {
                 const name = await vscode.window.showInputBox({
                     prompt: 'Name for the new Ark session (in Atelier, the name of a saved workspace brings it back)',
@@ -191,11 +197,11 @@ export class ArkSessionManager {
     private updateStatusBar(entry: ArkSessionEntry | undefined): void {
         if (entry) {
             const status = this.formatKernelStatus();
-            this.statusBarItem.text = `${status.icon} Ark: ${sessionRegistry.displayName(entry)} ${status.label}`;
+            this.statusBarItem.text = `${status.icon} ${sessionRegistry.displayName(entry)}: ${status.label}`;
             this.statusBarItem.tooltip = this.buildStatusTooltip(entry, status);
             this.statusBarItem.backgroundColor = undefined;
         } else {
-            this.statusBarItem.text = `$(circle-slash) Ark: No Session`;
+            this.statusBarItem.text = `$(circle-slash) No session`;
             this.statusBarItem.tooltip = this.buildStatusTooltip(undefined, this.formatKernelStatus());
             this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
         }
@@ -475,7 +481,11 @@ export class ArkSessionManager {
     consoleHost(): ConsoleHost {
         return {
             sessions: async () =>
-                (await sessionRegistry.loadRegistryValidated()).map((e) => ({ id: e.name, label: sessionRegistry.displayName(e) })),
+                (await sessionRegistry.loadRegistryValidated()).map((e) => ({
+                    id: e.name,
+                    label: sessionRegistry.displayName(e),
+                    language: sessionRegistry.languageOf(e),
+                })),
             rename: (name) => this.renameSession(name),
             connectionFile: async (name) =>
                 (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name)?.connectionFilePath,
@@ -497,7 +507,8 @@ export class ArkSessionManager {
                     this.setActiveSession(entry);
                 }
             },
-            newSession: () => this.createSession(),
+            newSession: (language) =>
+                this.createSession(undefined, undefined, 'console', undefined, language ? { language } : {}),
             restart: (name) => this.restartSession(name),
             stop: async (name) => {
                 const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name);
@@ -537,11 +548,14 @@ export class ArkSessionManager {
         const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name);
         const rBinary = entry?.rBinaryPath ?? this.rBinaryOf.get(name);
         const label = entry?.label ?? this.labelOf.get(name);
+        const kernel = entry
+            ? { language: sessionRegistry.languageOf(entry), pythonPath: entry.pythonPath }
+            : (this.kernelOf.get(name) ?? {});
         this.consoleView?.restarting(name);
         if (entry) {
             await this.stopSessionEntry(entry, { keepConsole: true, quiet: true });
         }
-        await this.createSession(name, rBinary, 'console', label);
+        await this.createSession(name, rBinary, 'console', label, kernel);
     }
 
     /** Renames what a session is called (its label); its id, folder and workspace stay. */
@@ -583,18 +597,34 @@ export class ArkSessionManager {
         rBinary?: string,
         focus: 'console' | 'editor' = 'console',
         label?: string,
+        kernel: { language?: sessionRegistry.SessionLanguage; pythonPath?: string } = {},
     ): Promise<void> {
+        const language = kernel.language ?? 'r';
         const nameInput =
-            name ?? sessionRegistry.nextDefaultName((await sessionRegistry.loadRegistryValidated()).map((e) => e.name));
+            name ??
+            sessionRegistry.nextDefaultName(
+                (await sessionRegistry.loadRegistryValidated()).map((e) => e.name),
+                language === 'python' ? 'Python' : 'R',
+            );
 
         const sessionName = normalizeSessionName(nameInput);
 
-        // Collect R binary candidates and let user choose
-        const selectedRBinary = rBinary ?? (await this.selectRBinary());
-        if (!selectedRBinary) {
-            return;
+        let selectedRBinary: string | undefined;
+        let pythonPath: string | undefined;
+        if (language === 'python') {
+            pythonPath = kernel.pythonPath ?? (await this.selectPython());
+            if (!pythonPath) {
+                return;
+            }
+            this.outputChannel.appendLine(`Python selected: ${pythonPath} for session "${sessionName}"`);
+        } else {
+            // Collect R binary candidates and let user choose
+            selectedRBinary = rBinary ?? (await this.selectRBinary());
+            if (!selectedRBinary) {
+                return;
+            }
+            this.outputChannel.appendLine(`R binary selected: ${selectedRBinary} for session "${sessionName}"`);
         }
-        this.outputChannel.appendLine(`R binary selected: ${selectedRBinary} for session "${sessionName}"`);
 
         const sessionsDir = sessionRegistry.getSessionsDir();
         const sessionDir = path.join(sessionsDir, sessionName);
@@ -621,7 +651,7 @@ export class ArkSessionManager {
         await vscode.window.withProgress(
             {
                 location: vscode.ProgressLocation.Notification,
-                title: `Creating Ark session "${sessionName}"…`,
+                title: `Starting ${language === 'python' ? 'Python' : 'R'} session "${sessionName}"…`,
                 cancellable: false,
             },
             async (progress) => {
@@ -629,8 +659,20 @@ export class ArkSessionManager {
                 await this.writeConnectionFile(connectionFile);
 
                 const announceFile = path.join(sessionDir, 'announce.json');
-                const startupFile = this.resolveStartupFile(sessionName, sessionsDir);
-                this.writeStartupFile(startupFile, sessionName, announceFile);
+                let startupFile: string;
+                let kernelCommand: string;
+                if (pythonPath) {
+                    startupFile = path.join(sessionDir, 'startup.py');
+                    fs.writeFileSync(
+                        startupFile,
+                        pythonStartupScript(sessionName, announceFile, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath),
+                    );
+                    kernelCommand = `ARK_CONNECTION_FILE=${shellEscape(connectionFile)} ${pythonKernelCommand(pythonPath, connectionFile, startupFile)}`;
+                } else {
+                    startupFile = this.resolveStartupFile(sessionName, sessionsDir);
+                    this.writeStartupFile(startupFile, sessionName, announceFile);
+                    kernelCommand = await this.buildKernelCommand(connectionFile, startupFile, selectedRBinary);
+                }
 
                 progress.report({ message: 'Setting up tmux session…' });
                 const ensured = await this.ensureTmuxSession();
@@ -639,8 +681,8 @@ export class ArkSessionManager {
                 }
                 const tmuxSessionName = ensured.name;
 
-                progress.report({ message: 'Starting R kernel…' });
-                const windowName = await this.createKernelWindow(ensured, sessionName, connectionFile, startupFile, selectedRBinary);
+                progress.report({ message: `Starting the ${pythonPath ? 'Python' : 'R'} kernel…` });
+                const windowName = await this.createKernelWindow(ensured, sessionName, kernelCommand);
                 if (!windowName) {
                     return;
                 }
@@ -648,13 +690,15 @@ export class ArkSessionManager {
 
                 this.rBinaryOf.set(sessionName, selectedRBinary);
                 this.labelOf.set(sessionName, label);
+                this.kernelOf.set(sessionName, { language, pythonPath });
                 const entry: ArkSessionEntry = {
                     name: sessionName,
                     mode: 'tmux',
                     connectionFilePath: connectionFile,
                     tmuxSessionName,
                     tmuxWindowName,
-                    rBinaryPath: selectedRBinary,
+                    ...(selectedRBinary ? { rBinaryPath: selectedRBinary } : {}),
+                    ...(pythonPath ? { language: 'python' as const, pythonPath } : {}),
                     ...(label ? { label } : {}),
                     createdAt: nowIso(),
                     lastAttachedAt: nowIso(),
@@ -685,6 +729,39 @@ export class ArkSessionManager {
                 }
             },
         );
+    }
+
+    /**
+     * The Python for a new session (the project's, as the Python extension sees it),
+     * with ipykernel: offers to install it into that environment when it's missing.
+     */
+    private async selectPython(): Promise<string | undefined> {
+        const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const python = await findPythonInterpreter(folder);
+        if (!python) {
+            void vscode.window.showErrorMessage('No Python found. Select an interpreter with "Python: Select Interpreter".');
+            return undefined;
+        }
+        if (await hasIpykernel(python)) {
+            return python;
+        }
+        const install = 'Install ipykernel';
+        const choice = await vscode.window.showInformationMessage(
+            `A Python session needs ipykernel, which ${python} doesn't have. Install it into that environment?`,
+            install,
+        );
+        if (choice !== install) {
+            return undefined;
+        }
+        const error = await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Notification, title: `Installing ipykernel for ${python}…` },
+            () => installIpykernel(python),
+        );
+        if (error !== undefined) {
+            void vscode.window.showErrorMessage(`Installing ipykernel failed: ${error}`);
+            return undefined;
+        }
+        return python;
     }
 
     /**
@@ -1166,9 +1243,7 @@ export class ArkSessionManager {
     private async createKernelWindow(
         tmuxSession: { name: string; created: boolean },
         name: string,
-        connectionFile: string,
-        startupFile: string,
-        rBinaryPath?: string,
+        kernelCommandWithEnv: string,
     ): Promise<string | undefined> {
         const tmuxPath = tmuxUtil.getTmuxPath();
         const tmuxSessionName = tmuxSession.name;
@@ -1196,7 +1271,6 @@ export class ArkSessionManager {
                 void vscode.window.showWarningMessage('ark.tmux.manageKernel=false: Please start the Ark kernel manually in this window.');
                 return windowName;
             }
-            const kernelCommandWithEnv = await this.buildKernelCommand(connectionFile, startupFile, rBinaryPath);
             const result = await tmuxUtil.runTmux(tmuxPath, [
                 'respawn-window',
                 '-k',
@@ -1225,7 +1299,6 @@ export class ArkSessionManager {
             void vscode.window.showWarningMessage('ark.tmux.manageKernel=false: Please start the Ark kernel manually in this window.');
             return windowName;
         }
-        const kernelCommandWithEnv = await this.buildKernelCommand(connectionFile, startupFile, rBinaryPath);
         const createResult = await tmuxUtil.runTmux(tmuxPath, [
             'new-window',
             '-t',

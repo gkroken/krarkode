@@ -2,6 +2,7 @@ mod completer;
 mod highlighter;
 mod history;
 mod input;
+mod kernel_query;
 mod kernel_loop;
 mod output;
 mod r_parser;

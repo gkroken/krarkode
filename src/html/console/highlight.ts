@@ -1,6 +1,10 @@
 // A small R tokenizer for the console's input: enough to colour code as the editor
 // does (keywords, strings, numbers, comments, operators, function calls).
 
+import { isIncompletePython, tokenizePython } from './pyHighlight';
+
+export type ConsoleLanguage = 'r' | 'python';
+
 export type TokenKind = 'keyword' | 'constant' | 'string' | 'number' | 'comment' | 'operator' | 'function' | 'text';
 
 export interface Token {
@@ -36,7 +40,10 @@ const RULES: Array<[TokenKind | 'ident', RegExp]> = [
     ['operator', /%[^%\n]*%|<<-|->>|<-|->|\|>|\|\||&&|==|!=|<=|>=|::{1,2}|[-+*/^<>=!&|~?$@:]/y],
 ];
 
-export function tokenize(code: string): Token[] {
+export function tokenize(code: string, language: ConsoleLanguage = 'r'): Token[] {
+    if (language === 'python') {
+        return tokenizePython(code);
+    }
     const tokens: Token[] = [];
     let pos = 0;
     const push = (kind: TokenKind, text: string) => {
@@ -85,7 +92,10 @@ const CLOSE = new Set([')', ']', '}']);
  * kernel and typing ahead can't land on the wrong line. Anything else is run, and
  * R reports a syntax error as it would in a terminal.
  */
-export function isIncomplete(code: string): boolean {
+export function isIncomplete(code: string, language: ConsoleLanguage = 'r'): boolean {
+    if (language === 'python') {
+        return isIncompletePython(code);
+    }
     const tokens = tokenize(code);
     let depth = 0;
     let last: Token | undefined;

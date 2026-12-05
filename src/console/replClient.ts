@@ -6,7 +6,7 @@ import * as readline from 'readline';
 import type { CompletionItem } from '../html/console/protocol';
 
 export type ReplEvent =
-    | { type: 'ready'; r_version: string | null; completion: boolean }
+    | { type: 'ready'; r_version: string | null; version?: string | null; completion: boolean }
     | { type: 'output'; text: string }
     | { type: 'done' }
     | { type: 'input_request'; prompt: string; password: boolean }
@@ -27,10 +27,11 @@ export function spawnRepl(
     sidecarPath: string,
     connectionFile: string,
     uiRpcSocket: string | undefined,
+    language: 'r' | 'python',
     env: NodeJS.ProcessEnv,
     onStderr: (line: string) => void,
 ): ReplProcess {
-    const args = ['repl', '--connection-file', connectionFile];
+    const args = ['repl', '--connection-file', connectionFile, '--language', language];
     if (uiRpcSocket) {
         args.push('--ui-rpc-socket', uiRpcSocket);
     }

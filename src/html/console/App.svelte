@@ -3,7 +3,7 @@
     import AnsiText from './AnsiText.svelte';
     import CodeText from './CodeText.svelte';
     import InputEditor from './InputEditor.svelte';
-    import { applyOps } from './transcript';
+    import { applyOps, promptFor } from './transcript';
     import type { CompletionItem, FromView, SessionStatus, ToView, TranscriptItem } from './protocol';
 
     declare const acquireVsCodeApi: () => {
@@ -15,8 +15,9 @@
     const saved = (vscode.getState() ?? {}) as { drafts?: Record<string, string> };
     const drafts: Record<string, string> = saved.drafts ?? {};
 
-    let sessions = $state<Array<{ id: string; label: string }>>([]);
+    let sessions = $state<Array<{ id: string; label: string; language: 'r' | 'python' }>>([]);
     let active = $state<string | undefined>(undefined);
+    let language = $state<'r' | 'python'>('r');
     let status = $state<SessionStatus | undefined>(undefined);
     let version = $state<string | undefined>(undefined);
     let queued = $state(0);
@@ -81,6 +82,7 @@
             case 'state':
                 sessions = message.sessions;
                 active = message.active;
+                language = message.language ?? 'r';
                 status = message.status;
                 version = message.version;
                 queued = message.queued;
@@ -200,7 +202,7 @@
             {#if queued > 0}<span class="muted">{queued} queued</span>{/if}
         </div>
         <div class="actions">
-            <button title="New R session" aria-label="New R session" onclick={() => post({ type: 'newSession' })}>
+            <button title="New session" aria-label="New session" onclick={() => post({ type: 'newSession' })}>
                 <span class="codicon codicon-add"></span>
             </button>
             <button
@@ -235,7 +237,7 @@
                 <div class="input-echo">
                     {#each item.code.split('\n') as line, j (j)}
                         <div class="line">
-                            <span class="prompt">{j === 0 ? '>' : '+'}</span><span class="code"><CodeText code={line} /></span>
+                            <span class="prompt" style:width={language === 'python' ? '4ch' : undefined}>{promptFor(language, j)}</span><span class="code"><CodeText code={line} {language} /></span>
                         </div>
                     {/each}
                 </div>
@@ -279,6 +281,7 @@
                     onInterrupt={() => busy && post({ type: 'interrupt' })}
                     onClear={() => post({ type: 'clear' })}
                     onDraft={saveDraft}
+                    {language}
                 />
             {/key}
         {/if}

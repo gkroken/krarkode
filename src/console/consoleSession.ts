@@ -38,7 +38,7 @@ function itemSize(item: TranscriptItem): number {
 /** "R version 4.5.3 (2026-03-11)" → "R 4.5.3" */
 export function shortVersion(version: string | null | undefined): string | undefined {
     const m = version ? /R version (\S+)/.exec(version) : null;
-    return m ? `R ${m[1]}` : undefined;
+    return m ? `R ${m[1]}` : version || undefined;
 }
 
 export interface SessionListener {
@@ -162,7 +162,7 @@ export class ConsoleSession {
     handleEvent(event: ReplEvent): void {
         switch (event.type) {
             case 'ready':
-                this.version = shortVersion(event.r_version);
+                this.version = shortVersion(event.r_version ?? event.version);
                 this.status = 'idle';
                 this.runNext();
                 break;

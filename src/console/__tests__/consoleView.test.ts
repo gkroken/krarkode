@@ -5,6 +5,17 @@ vi.mock('vscode', () => ({
     Uri: { joinPath: vi.fn() },
 }));
 
+const spawnRepl = vi.fn();
+vi.mock('../replClient', () => ({
+    spawnRepl: (...args: unknown[]) => {
+        spawnRepl(...args);
+        return { write: vi.fn(), onLine: vi.fn(), onExit: vi.fn(), kill: vi.fn() };
+    },
+    ReplClient: class {
+        isClosed = false;
+    },
+}));
+
 import { ConsoleHost, ConsoleView } from '../consoleView';
 
 function view(sessions: string[], active: string | undefined) {
@@ -46,5 +57,22 @@ describe('ConsoleView after a window reload', () => {
         await ready();
         await v.follow('R-2');
         expect(attach).toHaveBeenCalledWith('R-2', { reveal: false });
+    });
+});
+
+describe('ConsoleView starting a Python session', () => {
+    test('runs the sidecar in Python mode, though the picker has not listed the session yet', async () => {
+        const host = {
+            sessions: vi.fn(async () => [{ id: 'Python', label: 'Python', language: 'python' }]),
+            connectionFile: vi.fn(async () => '/tmp/c.json'),
+            sidecarPath: vi.fn(() => '/sidecar'),
+            uiRpcSocket: vi.fn(async () => undefined),
+            sidecarEnv: vi.fn(() => ({})),
+            log: vi.fn(),
+        } as unknown as ConsoleHost;
+        const v = new ConsoleView({ workspaceState: { get: vi.fn(), update: vi.fn() } } as any, host);
+        const session = { name: 'Python', attach: vi.fn(), info: vi.fn() };
+        await (v as any).connect(session);
+        expect(spawnRepl.mock.calls[0][3]).toBe('python');
     });
 });

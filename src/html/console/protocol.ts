@@ -32,8 +32,10 @@ export type ToView =
     | {
           type: 'state';
           /** id: the session's name (folder, kernel); label: what it is called. */
-          sessions: Array<{ id: string; label: string }>;
+          sessions: Array<{ id: string; label: string; language: 'r' | 'python' }>;
           active: string | undefined;
+          /** The active session's language: input highlighting and line completeness. */
+          language: 'r' | 'python' | undefined;
           status: SessionStatus | undefined;
           /** e.g. "R 4.5.3" */
           version: string | undefined;

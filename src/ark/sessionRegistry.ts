@@ -7,6 +7,12 @@ import { getLogger, LogCategory } from '../logging/logger';
 
 export type ArkConsoleDriver = 'tmux';
 
+export type SessionLanguage = 'r' | 'python';
+
+export function languageOf(entry: Pick<ArkSessionEntry, 'language'> | undefined): SessionLanguage {
+    return entry?.language === 'python' ? 'python' : 'r';
+}
+
 export interface ArkSessionEntry {
     name: string;
     mode: ArkConsoleDriver;
@@ -15,6 +21,10 @@ export interface ArkSessionEntry {
     tmuxWindowName?: string;
     pid?: number;
     rBinaryPath?: string;
+    /** The kernel's language; entries from before Python sessions are R. */
+    language?: SessionLanguage;
+    /** A Python session's interpreter. */
+    pythonPath?: string;
     /** The name shown (renamed by the user); `name` stays the session's id. */
     label?: string;
     createdAt: string;
@@ -275,4 +285,18 @@ export async function setSessionLabelValidated(name: string, label: string | und
     }
     saveRegistry(registry);
     return entry;
+}
+
+/**
+ * The R session Ark's language server and R tools use: the active session if it is R,
+ * else the R session used most recently. A Python session never takes them over.
+ */
+export async function getActiveRSessionValidated(): Promise<ArkSessionEntry | undefined> {
+    const active = await getActiveSessionValidated();
+    if (active && languageOf(active) === 'r') {
+        return active;
+    }
+    const rSessions = (await loadRegistryValidated()).filter((e) => languageOf(e) === 'r');
+    rSessions.sort((a, b) => (b.lastAttachedAt ?? b.createdAt).localeCompare(a.lastAttachedAt ?? a.createdAt));
+    return rSessions[0];
 }

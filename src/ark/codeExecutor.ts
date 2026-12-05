@@ -383,12 +383,15 @@ export class CodeExecutor implements vscode.Disposable {
      * Pick a session for code execution.
      */
     private async pickSessionForExecution(): Promise<ArkSessionEntry | undefined> {
-        let registry = await sessionRegistry.loadRegistryValidated();
+        // R code runs in an R session, also while a Python session is the active one.
+        const rSessions = async () =>
+            (await sessionRegistry.loadRegistryValidated()).filter((e) => sessionRegistry.languageOf(e) === 'r');
+        let registry = await rSessions();
         if (registry.length === 0) {
             // No session: start one, as Positron does, then run the code in it.
             await vscode.commands.executeCommand('krarkode.createArkSession', defaultSessionName());
             mentionOtherSavedWorkspaces();
-            registry = await sessionRegistry.loadRegistryValidated();
+            registry = await rSessions();
             if (registry.length === 0) {
                 return undefined;
             }
@@ -400,6 +403,10 @@ export class CodeExecutor implements vscode.Disposable {
             if (entry) {
                 return entry;
             }
+        }
+        const lastR = await sessionRegistry.getActiveRSessionValidated();
+        if (lastR && registry.some((e) => e.name === lastR.name)) {
+            return lastR;
         }
 
         if (registry.length === 1) {

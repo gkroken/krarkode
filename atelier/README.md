@@ -49,3 +49,13 @@ pull requests. The rest is Atelier's own.
 - `krarkode.runSelection` takes an optional code string, so other extensions can run
   code in the Console (Atelier forwards Quarto's R cells through it).
 - After a window reload the Console shows the running session again.
+- **Python sessions in the Console** (`src/python`, the sidecar's `repl --language
+  python`), next to R sessions: "+" asks R or Python, or "Krarkode: Create Python
+  Session". The kernel is ipykernel, in the Python the Python extension has selected
+  for the folder (else the folder's `.venv`, else `python3`); without ipykernel, the
+  Console offers to pip-install it there. Named "Python", "Python-2"; renaming,
+  interrupt, restart and stop work as for R. Python-highlighted input with `>>>`
+  prompts, Tab completion from the kernel, and IPython's tracebacks. R code (the
+  editor's Ctrl+Enter, Quarto's R cells) still goes to an R session, and Ark's
+  language server stays on R. Not yet: running `.py` code from the editor, Variables
+  and Plots for Python (`atelier/PYTHON.md`).

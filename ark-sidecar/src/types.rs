@@ -99,6 +99,12 @@ pub(crate) enum Command {
         /// Unix socket where the extension answers the kernel's front-end requests
         #[arg(long)]
         ui_rpc_socket: Option<String>,
+
+        /// The kernel's language: "r" (Ark: R's version, Ark's LSP for completion,
+        /// R-style errors) or "python" (ipykernel: kernel_info, complete_request,
+        /// Python's own traceback)
+        #[arg(long, default_value = "r")]
+        language: String,
     },
 }
 

@@ -27,3 +27,11 @@ export function applyOps(items: TranscriptItem[], ops: TranscriptOp[]): Transcri
     }
     return next;
 }
+
+/** The prompt before line `index` of input: R's "> " and "+ ", Python's ">>>" and "...". */
+export function promptFor(language: 'r' | 'python', index: number): string {
+    if (language === 'python') {
+        return index === 0 ? '>>>' : '...';
+    }
+    return index === 0 ? '>' : '+';
+}

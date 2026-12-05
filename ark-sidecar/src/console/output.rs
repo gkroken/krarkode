@@ -2,6 +2,7 @@
 //
 // Formats Jupyter iopub messages for terminal display using ANSI colors.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use nu_ansi_term::{Color, Style};
 use runtimelib::{media::MediaType, JupyterMessageContent};
 use tracing::debug;
@@ -98,8 +99,19 @@ fn has_image(content: &[MediaType]) -> bool {
     })
 }
 
+/// Whether errors come from R (Ark): false for other kernels, whose traceback is the
+/// whole message (Python's ends with "ZeroDivisionError: division by zero").
+static R_ERRORS: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn set_r_errors(r: bool) {
+    R_ERRORS.store(r, Ordering::Relaxed);
+}
+
 /// Format an error output with ANSI colors.
 fn format_error(error: &runtimelib::ErrorOutput) -> String {
+    if !R_ERRORS.load(Ordering::Relaxed) {
+        return format_kernel_traceback(error);
+    }
     let mut output = String::new();
 
     // Error header. Ark leaves ename empty and puts R's whole message, starting
@@ -119,6 +131,22 @@ fn format_error(error: &runtimelib::ErrorOutput) -> String {
         }
     }
 
+    output
+}
+
+/// Another kernel's error: its traceback as it colours it, else "ename: evalue".
+fn format_kernel_traceback(error: &runtimelib::ErrorOutput) -> String {
+    if error.traceback.is_empty() {
+        let line = format!("{}: {}\n", error.ename, error.evalue);
+        return Color::Red.paint(line).to_string();
+    }
+    let mut output = String::new();
+    for line in &error.traceback {
+        output.push_str(line);
+        if !line.ends_with('\n') {
+            output.push('\n');
+        }
+    }
     output
 }
 
@@ -143,6 +171,21 @@ mod tests {
         let content = JupyterMessageContent::ExecuteResult(result);
         let formatted = format_iopub_content(&content);
         assert_eq!(formatted, Some("[1] 42\n".to_string()));
+    }
+
+    #[test]
+    fn other_kernels_print_their_traceback_as_is() {
+        let error = runtimelib::ErrorOutput {
+            ename: "ZeroDivisionError".to_string(),
+            evalue: "division by zero".to_string(),
+            traceback: vec!["Traceback (most recent call last):".to_string(), "ZeroDivisionError: division by zero".to_string()],
+        };
+        assert_eq!(
+            format_kernel_traceback(&error),
+            "Traceback (most recent call last):\nZeroDivisionError: division by zero\n"
+        );
+        let bare = runtimelib::ErrorOutput { ename: "E".to_string(), evalue: "v".to_string(), traceback: vec![] };
+        assert!(format_kernel_traceback(&bare).contains("E: v"));
     }
 
     #[test]

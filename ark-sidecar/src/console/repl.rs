@@ -11,7 +11,8 @@
 //   {"type": "is_complete", "id": 2, "code": "..."}
 //   {"type": "exit"}                               stop this process (R keeps running)
 // stdout, one JSON object per line:
-//   {"type": "ready", "r_version": "R version 4.5.1 ..." | null, "completion": true}
+//   {"type": "ready", "r_version": "R version 4.5.1 ..." | null, "version": "Python 3.12.3" | null,
+//    "completion": true}                           (r_version from R; version from other kernels)
 //   {"type": "output", "text": "..."}              output of the running code, with ANSI colours
 //   {"type": "done"}                               the running code finished
 //   {"type": "input_request", "prompt": "...", "password": false}
@@ -42,6 +43,7 @@ use super::kernel_loop::{run_kernel_loop, ConsoleRequest};
 use super::output::ConsoleUiEvent;
 use super::ui_rpc::UiRpcClient;
 use super::validator::RValidator;
+use super::kernel_query::{kernel_version, KernelCompleter};
 use super::{init_lsp, query_r_version};
 
 const COMPLETION_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -88,8 +90,11 @@ pub(crate) async fn run_repl(
     connection_info: &ConnectionInfo,
     session_id: &str,
     ui_rpc_socket: Option<&str>,
+    language: &str,
 ) -> Result<()> {
-    info!(mode = "repl", "Sidecar: starting REPL mode");
+    info!(mode = "repl", language, "Sidecar: starting REPL mode");
+    let is_r = language == "r";
+    super::output::set_r_errors(is_r);
 
     let ui_rpc = match ui_rpc_socket {
         Some(path) => match UiRpcClient::connect(path).await {
@@ -105,14 +110,29 @@ pub(crate) async fn run_repl(
     let mut iopub = create_client_iopub_connection(connection_info, "", session_id)
         .await
         .context("Failed to connect iopub")?;
-    let lsp_client = match init_lsp(connection_info, session_id, &mut iopub).await {
-        Ok(client) => Some(Arc::new(client)),
-        Err(err) => {
-            warn!(error = ?err, "REPL: no LSP client, completion disabled");
-            None
-        }
+    // R: Ark's language server completes, and R reports its version. Other kernels:
+    // the Jupyter protocol's complete_request and kernel_info.
+    let (lsp_client, kernel_completer, r_version, version) = if is_r {
+        let lsp_client = match init_lsp(connection_info, session_id, &mut iopub).await {
+            Ok(client) => Some(Arc::new(client)),
+            Err(err) => {
+                warn!(error = ?err, "REPL: no LSP client, completion disabled");
+                None
+            }
+        };
+        let r_version = query_r_version(connection_info, session_id, &mut iopub).await.ok();
+        (lsp_client, None, r_version, None)
+    } else {
+        let completer = match KernelCompleter::connect(connection_info, session_id).await {
+            Ok(completer) => Some(Arc::new(completer)),
+            Err(err) => {
+                warn!(error = ?err, "REPL: no completion shell, completion disabled");
+                None
+            }
+        };
+        let version = kernel_version(connection_info, session_id).await.ok();
+        (None, completer, None, version)
     };
-    let r_version = query_r_version(connection_info, session_id, &mut iopub).await.ok();
     let control = create_control_connection(connection_info, session_id)
         .await
         .context("Failed to connect control socket")?;
@@ -121,7 +141,12 @@ pub(crate) async fn run_repl(
     let (request_tx, request_rx) = tokio::sync::mpsc::channel::<ConsoleRequest>(16);
     let (ui_event_tx, ui_event_rx) = std_mpsc::channel::<ConsoleUiEvent>();
 
-    emit(&json!({ "type": "ready", "r_version": r_version, "completion": lsp_client.is_some() }));
+    emit(&json!({
+        "type": "ready",
+        "r_version": r_version,
+        "version": version,
+        "completion": lsp_client.is_some() || kernel_completer.is_some(),
+    }));
 
     // Kernel-loop events to stdout, from a thread of their own (the channel blocks).
     let forwarder = tokio::task::spawn_blocking(move || {
@@ -165,6 +190,22 @@ pub(crate) async fn run_repl(
                 }
                 ReplRequest::IsComplete { id, code } => {
                     emit(&json!({ "type": "is_complete", "id": id, "complete": is_complete(&code) }));
+                }
+                ReplRequest::Complete { id, code, cursor } if kernel_completer.is_some() => {
+                    let completer = kernel_completer.clone().unwrap();
+                    tokio::spawn(async move {
+                        let items = match completer.complete(&code, cursor, COMPLETION_TIMEOUT).await {
+                            Ok(items) => items
+                                .into_iter()
+                                .map(|c| json!({ "value": c.value, "description": null, "start": c.start, "end": c.end }))
+                                .collect::<Vec<_>>(),
+                            Err(err) => {
+                                debug!(error = %err, "REPL: kernel completion failed");
+                                vec![]
+                            }
+                        };
+                        emit(&json!({ "type": "completions", "id": id, "items": items }));
+                    });
                 }
                 ReplRequest::Complete { id, code, cursor } => {
                     let document = virtual_document.clone();

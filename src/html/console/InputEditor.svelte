@@ -1,7 +1,9 @@
 <script lang="ts">
     import { tick } from 'svelte';
     import CodeText from './CodeText.svelte';
-    import { isIncomplete } from './highlight';
+    import { isIncomplete, type ConsoleLanguage } from './highlight';
+    import { pythonIndentAfter } from './pyHighlight';
+    import { promptFor } from './transcript';
     import type { CompletionItem } from './protocol';
 
     interface Props {
@@ -13,10 +15,20 @@
         onClear: () => void;
         onDraft?: (code: string) => void;
         initial?: string;
+        language?: ConsoleLanguage;
     }
 
-    let { history, disabled = false, complete, onSubmit, onInterrupt, onClear, onDraft, initial = '' }: Props =
-        $props();
+    let {
+        history,
+        disabled = false,
+        complete,
+        onSubmit,
+        onInterrupt,
+        onClear,
+        onDraft,
+        initial = '',
+        language = 'r',
+    }: Props = $props();
 
     let code = $state(initial);
     let textarea: HTMLTextAreaElement;
@@ -63,7 +75,9 @@
         const before = code.slice(0, textarea.selectionStart);
         const line = before.slice(before.lastIndexOf('\n') + 1);
         let indent = /^\s*/.exec(line)?.[0] ?? '';
-        if (/[{([]\s*$/.test(line)) {
+        if (language === 'python') {
+            indent = pythonIndentAfter(line);
+        } else if (/[{([]\s*$/.test(line)) {
             indent += '  ';
         }
         insert('\n' + indent);
@@ -74,7 +88,7 @@
             return;
         }
         const atEnd = code.slice(textarea.selectionStart).trim() === '';
-        if (atEnd && isIncomplete(code)) {
+        if (atEnd && isIncomplete(code, language)) {
             newlineWithIndent();
             return;
         }
@@ -168,7 +182,7 @@
                 event.preventDefault();
                 onInterrupt();
             }
-        } else if (event.key === '}' && start === end) {
+        } else if (event.key === '}' && start === end && language === 'r') {
             // A closing brace on a line of its own steps back one indent.
             const before = code.slice(0, start);
             const line = before.slice(before.lastIndexOf('\n') + 1);
@@ -191,11 +205,11 @@
 </script>
 
 <div class="input-row">
-    <div class="gutter" aria-hidden="true">
-        {#each lines as _, i (i)}<div>{i === 0 ? '>' : '+'}</div>{/each}
+    <div class="gutter" aria-hidden="true" style:width={language === 'python' ? '4ch' : undefined}>
+        {#each lines as _, i (i)}<div>{promptFor(language, i)}</div>{/each}
     </div>
     <div class="editor">
-        <pre class="highlight" aria-hidden="true"><CodeText {code} /><br /></pre>
+        <pre class="highlight" aria-hidden="true"><CodeText {code} {language} /><br /></pre>
         <textarea
             bind:this={textarea}
             bind:value={code}
@@ -204,7 +218,7 @@
             spellcheck="false"
             autocomplete="off"
             autocapitalize="off"
-            aria-label="R console input"
+            aria-label={language === 'python' ? 'Python console input' : 'R console input'}
             {disabled}
         ></textarea>
         {#if completions.length > 0}

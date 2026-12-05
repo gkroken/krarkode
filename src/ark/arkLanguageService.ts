@@ -179,7 +179,7 @@ export class ArkLanguageService implements vscode.Disposable {
         }
 
         // Try to reuse existing session from registry
-        const activeSession = await sessionRegistry.getActiveSessionValidated();
+        const activeSession = await sessionRegistry.getActiveRSessionValidated();
         if (activeSession && fs.existsSync(activeSession.connectionFilePath)) {
             const alive = await this.checkConnectionFile(activeSession.connectionFilePath);
             if (alive) {
@@ -202,7 +202,9 @@ export class ArkLanguageService implements vscode.Disposable {
                     'session',
                 ),
             );
-            sessionRegistry.setActiveSessionName(undefined);
+            if (sessionRegistry.getActiveSessionName() === activeSession.name) {
+                sessionRegistry.setActiveSessionName(undefined);
+            }
         }
 
         // Create new connection file and start Ark kernel
