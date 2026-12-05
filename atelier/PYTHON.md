@@ -1,6 +1,6 @@
 # Python in the Console (plan)
 
-Status: P1–P4 done (2026-12-05); P4 covers matplotlib and Plotly, not Altair or Bokeh. Next: P5.
+Status: P1–P5 done (2026-12-05), released as 0.5.0 and pinned in Atelier. Open: Altair and Bokeh output; Quarto's Python cells (the Jupyter stand-in was not tried).
 
 Goal: Python in VS Code works the way R now does, as in Positron. A Python session
 runs in the Console next to R sessions; Variables and Plots in the R Session side bar
