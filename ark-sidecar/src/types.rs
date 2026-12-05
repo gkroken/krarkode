@@ -88,6 +88,18 @@ pub(crate) enum Command {
         #[arg(long)]
         ui_rpc_socket: Option<String>,
     },
+
+    /// The console's kernel loop over JSON lines on stdin/stdout, for a front end of
+    /// its own (console/repl.rs)
+    Repl {
+        /// Path to Jupyter connection file
+        #[arg(long)]
+        connection_file: String,
+
+        /// Unix socket where the extension answers the kernel's front-end requests
+        #[arg(long)]
+        ui_rpc_socket: Option<String>,
+    },
 }
 
 pub(crate) const LSP_COMM_TARGET: &str = "positron.lsp";

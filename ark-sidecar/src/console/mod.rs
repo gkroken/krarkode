@@ -6,6 +6,7 @@ mod kernel_loop;
 mod output;
 mod r_parser;
 mod reedline_loop;
+mod repl;
 mod ui_rpc;
 mod validator;
 
@@ -27,6 +28,7 @@ use crate::connection::{
 };
 use crate::lsp_client::LspClient;
 use kernel_loop::{run_kernel_loop, ConsoleRequest};
+pub(crate) use repl::run_repl;
 
 /// Run the interactive R console.
 ///

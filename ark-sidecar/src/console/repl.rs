@@ -1,0 +1,252 @@
+// REPL mode: the console's kernel loop (kernel_loop.rs) driven over JSON lines on
+// stdin/stdout instead of a terminal, for a front end of its own (the extension's
+// Console view). Same execution, stdin-channel and completion handling as the
+// terminal console; only the user interface differs.
+//
+// stdin, one JSON object per line:
+//   {"type": "execute", "code": "..."}             run code (one at a time: wait for "done")
+//   {"type": "input_reply", "value": "..."}        answer the pending "input_request"
+//   {"type": "interrupt"}                          interrupt R
+//   {"type": "complete", "id": 1, "code": "...", "cursor": 3}    cursor: UTF-8 byte offset
+//   {"type": "is_complete", "id": 2, "code": "..."}
+//   {"type": "exit"}                               stop this process (R keeps running)
+// stdout, one JSON object per line:
+//   {"type": "ready", "r_version": "R version 4.5.1 ..." | null, "completion": true}
+//   {"type": "output", "text": "..."}              output of the running code, with ANSI colours
+//   {"type": "done"}                               the running code finished
+//   {"type": "input_request", "prompt": "...", "password": false}
+//   {"type": "input_cancelled"}                    the kernel no longer waits for that input
+//   {"type": "completions", "id": 1, "items": [{"value", "description", "start", "end"}]}
+//   {"type": "is_complete", "id": 2, "complete": true}
+//   {"type": "disconnected", "message": "..."}     the kernel is gone; the process exits
+// Logs go to stderr.
+
+use std::io::Write;
+use std::sync::mpsc as std_mpsc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use reedline::{ValidationResult, Validator};
+use runtimelib::{create_client_iopub_connection, ConnectionInfo};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tracing::{debug, info, warn};
+
+use crate::connection::create_control_connection;
+use crate::lsp_client::completion::completion_response_to_suggestions;
+use crate::lsp_client::virtual_document::DebouncedVirtualDocument;
+
+use super::kernel_loop::{run_kernel_loop, ConsoleRequest};
+use super::output::ConsoleUiEvent;
+use super::ui_rpc::UiRpcClient;
+use super::validator::RValidator;
+use super::{init_lsp, query_r_version};
+
+const COMPLETION_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// A request from the front end (stdin).
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum ReplRequest {
+    Execute { code: String },
+    InputReply { value: String },
+    Interrupt,
+    Complete { id: u64, code: String, cursor: usize },
+    IsComplete { id: u64, code: String },
+    Exit,
+}
+
+/// Writes one event line to stdout.
+fn emit(event: &Value) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{event}");
+    let _ = out.flush();
+}
+
+/// The stdout event for a kernel-loop event.
+pub(crate) fn ui_event_json(event: &ConsoleUiEvent) -> Value {
+    match event {
+        ConsoleUiEvent::Output(text) => json!({ "type": "output", "text": text }),
+        ConsoleUiEvent::ExecutionDone => json!({ "type": "done" }),
+        ConsoleUiEvent::KernelDisconnected(message) => json!({ "type": "disconnected", "message": message }),
+        ConsoleUiEvent::InputRequest { prompt, password } => {
+            json!({ "type": "input_request", "prompt": prompt, "password": password })
+        }
+        ConsoleUiEvent::InputCancelled => json!({ "type": "input_cancelled" }),
+    }
+}
+
+/// Whether R would take `code` as complete (or report a syntax error), rather than
+/// wait for more lines: the terminal console's validator.
+pub(crate) fn is_complete(code: &str) -> bool {
+    matches!(RValidator.validate(code), ValidationResult::Complete)
+}
+
+pub(crate) async fn run_repl(
+    connection_info: &ConnectionInfo,
+    session_id: &str,
+    ui_rpc_socket: Option<&str>,
+) -> Result<()> {
+    info!(mode = "repl", "Sidecar: starting REPL mode");
+
+    let ui_rpc = match ui_rpc_socket {
+        Some(path) => match UiRpcClient::connect(path).await {
+            Ok(client) => Some(client),
+            Err(err) => {
+                warn!(error = ?err, "REPL: no UI RPC connection; front-end requests get an error reply");
+                None
+            }
+        },
+        None => None,
+    };
+
+    let mut iopub = create_client_iopub_connection(connection_info, "", session_id)
+        .await
+        .context("Failed to connect iopub")?;
+    let lsp_client = match init_lsp(connection_info, session_id, &mut iopub).await {
+        Ok(client) => Some(Arc::new(client)),
+        Err(err) => {
+            warn!(error = ?err, "REPL: no LSP client, completion disabled");
+            None
+        }
+    };
+    let r_version = query_r_version(connection_info, session_id, &mut iopub).await.ok();
+    let control = create_control_connection(connection_info, session_id)
+        .await
+        .context("Failed to connect control socket")?;
+
+    let (interrupt_tx, interrupt_rx) = tokio::sync::mpsc::channel::<()>(4);
+    let (request_tx, request_rx) = tokio::sync::mpsc::channel::<ConsoleRequest>(16);
+    let (ui_event_tx, ui_event_rx) = std_mpsc::channel::<ConsoleUiEvent>();
+
+    emit(&json!({ "type": "ready", "r_version": r_version, "completion": lsp_client.is_some() }));
+
+    // Kernel-loop events to stdout, from a thread of their own (the channel blocks).
+    let forwarder = tokio::task::spawn_blocking(move || {
+        for event in ui_event_rx {
+            emit(&ui_event_json(&event));
+            if matches!(event, ConsoleUiEvent::KernelDisconnected(_)) {
+                break;
+            }
+        }
+    });
+
+    // Requests from stdin.
+    let virtual_document = lsp_client.map(|client| DebouncedVirtualDocument::new(client, tokio::runtime::Handle::current()));
+    let stdin_task = tokio::spawn(async move {
+        let mut lines = BufReader::new(tokio::io::stdin()).lines();
+        loop {
+            let line = match lines.next_line().await {
+                Ok(Some(line)) => line,
+                Ok(None) | Err(_) => {
+                    debug!("REPL: stdin closed, exiting");
+                    let _ = request_tx.send(ConsoleRequest::Exit).await;
+                    break;
+                }
+            };
+            let request = match serde_json::from_str::<ReplRequest>(&line) {
+                Ok(request) => request,
+                Err(err) => {
+                    warn!(error = %err, "REPL: ignored a request that doesn't parse");
+                    continue;
+                }
+            };
+            match request {
+                ReplRequest::Execute { code } => {
+                    let _ = request_tx.send(ConsoleRequest::Execute(code)).await;
+                }
+                ReplRequest::InputReply { value } => {
+                    let _ = request_tx.send(ConsoleRequest::InputReply(value)).await;
+                }
+                ReplRequest::Interrupt => {
+                    let _ = interrupt_tx.send(()).await;
+                }
+                ReplRequest::IsComplete { id, code } => {
+                    emit(&json!({ "type": "is_complete", "id": id, "complete": is_complete(&code) }));
+                }
+                ReplRequest::Complete { id, code, cursor } => {
+                    let document = virtual_document.clone();
+                    tokio::spawn(async move {
+                        let items = match document {
+                            Some(document) if cursor <= code.len() && code.is_char_boundary(cursor) => {
+                                match tokio::time::timeout(COMPLETION_TIMEOUT, document.complete(&code, cursor)).await {
+                                    Ok(Ok(response)) => completion_response_to_suggestions(response, &code, cursor)
+                                        .into_iter()
+                                        .map(|s| json!({
+                                            "value": s.value,
+                                            "description": s.description,
+                                            "start": s.span.start,
+                                            "end": s.span.end,
+                                        }))
+                                        .collect::<Vec<_>>(),
+                                    _ => vec![],
+                                }
+                            }
+                            _ => vec![],
+                        };
+                        emit(&json!({ "type": "completions", "id": id, "items": items }));
+                    });
+                }
+                ReplRequest::Exit => {
+                    let _ = request_tx.send(ConsoleRequest::Exit).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    let result = run_kernel_loop(
+        connection_info,
+        session_id,
+        iopub,
+        request_rx,
+        ui_event_tx,
+        control,
+        interrupt_rx,
+        ui_rpc,
+    )
+    .await;
+
+    stdin_task.abort();
+    let _ = forwarder.await;
+    debug!("REPL mode: finished");
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_parse() {
+        assert_eq!(
+            serde_json::from_str::<ReplRequest>(r#"{"type":"execute","code":"1+1"}"#).unwrap(),
+            ReplRequest::Execute { code: "1+1".into() }
+        );
+        assert_eq!(
+            serde_json::from_str::<ReplRequest>(r#"{"type":"complete","id":4,"code":"pri","cursor":3}"#).unwrap(),
+            ReplRequest::Complete { id: 4, code: "pri".into(), cursor: 3 }
+        );
+        assert_eq!(serde_json::from_str::<ReplRequest>(r#"{"type":"interrupt"}"#).unwrap(), ReplRequest::Interrupt);
+        assert!(serde_json::from_str::<ReplRequest>(r#"{"type":"nope"}"#).is_err());
+    }
+
+    #[test]
+    fn events_serialize() {
+        assert_eq!(
+            ui_event_json(&ConsoleUiEvent::InputRequest { prompt: "Pw: ".into(), password: true }),
+            json!({ "type": "input_request", "prompt": "Pw: ", "password": true })
+        );
+        assert_eq!(ui_event_json(&ConsoleUiEvent::ExecutionDone), json!({ "type": "done" }));
+    }
+
+    #[test]
+    fn completeness() {
+        assert!(is_complete("1 + 1"));
+        assert!(!is_complete("f <- function(x) {"));
+        assert!(!is_complete("c(1,"));
+        assert!(is_complete(""));
+    }
+}

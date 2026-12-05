@@ -15,16 +15,21 @@ use uuid::Uuid;
 
 use crate::commands::{decode_code, parse_args};
 use crate::connection::read_connection;
-use crate::console::run_console;
+use crate::console::{run_console, run_repl};
 use crate::handlers::{run_check, run_execute_request, run_lsp, run_plot_watcher};
-use crate::logging::init_logging;
+use crate::logging::{init_logging, LogMode};
 use crate::protocol::{emit_event, SidecarEvent};
 use crate::types::{Command, SUPPORTED_SIGNATURE_SCHEME};
 
 fn main() {
     let cli = parse_args();
-    let console_mode = matches!(cli.command, Command::Console { .. });
-    let log_handle = init_logging(console_mode);
+    let log_mode = match cli.command {
+        Command::Console { .. } => LogMode::Console,
+        // stdout carries the REPL's protocol
+        Command::Repl { .. } => LogMode::JsonStderr,
+        _ => LogMode::JsonStdout,
+    };
+    let log_handle = init_logging(log_mode);
     if let Err(err) = run(cli, log_handle) {
         error!(error = ?err, "Ark sidecar error");
         emit_event(SidecarEvent::Error {
@@ -51,6 +56,9 @@ fn run(cli: crate::types::Cli, log_handle: crate::logging::LogReloadHandle) -> R
             connection_file, ..
         }
         | Command::Console {
+            connection_file, ..
+        }
+        | Command::Repl {
             connection_file, ..
         } => connection_file,
     };
@@ -98,6 +106,9 @@ fn run(cli: crate::types::Cli, log_handle: crate::logging::LogReloadHandle) -> R
             }
             Command::Check { timeout_ms, .. } => {
                 run_check(&connection, &session_id, timeout_ms).await?;
+            }
+            Command::Repl { ui_rpc_socket, .. } => {
+                run_repl(&connection, &session_id, ui_rpc_socket.as_deref()).await?;
             }
             Command::Console {
                 r_binary_path,

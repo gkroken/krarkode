@@ -14,12 +14,22 @@ pub(crate) struct LogReloadHandle {
     handle: reload::Handle<EnvFilter, tracing_subscriber::Registry>,
 }
 
-pub(crate) fn init_logging(console_mode: bool) -> LogReloadHandle {
+/// Where and how logs are written.
+pub(crate) enum LogMode {
+    /// Compact text on stderr, for the terminal console.
+    Console,
+    /// JSON lines on stdout, read by the extension.
+    JsonStdout,
+    /// JSON lines on stderr: stdout carries a protocol of its own (repl mode).
+    JsonStderr,
+}
+
+pub(crate) fn init_logging(mode: LogMode) -> LogReloadHandle {
     let filter = build_env_filter();
     let show_target = matches!(filter.max_level_hint(), Some(level) if level >= LevelFilter::DEBUG);
     let (reload_layer, handle) = reload::Layer::new(filter);
 
-    if console_mode {
+    if matches!(mode, LogMode::Console) {
         // Human-readable compact format on stderr for console mode.
         // Use RawTerminalWriter to emit \r\n instead of \n, because
         // reedline puts the terminal in raw mode where \n alone does
@@ -28,6 +38,14 @@ pub(crate) fn init_logging(console_mode: bool) -> LogReloadHandle {
             tracing_subscriber::fmt::layer()
                 .compact()
                 .with_writer(RawTerminalWriter::make_writer)
+                .with_target(show_target),
+        );
+        let _ = subscriber.try_init();
+    } else if matches!(mode, LogMode::JsonStderr) {
+        let subscriber = tracing_subscriber::registry().with(reload_layer).with(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(std::io::stderr)
                 .with_target(show_target),
         );
         let _ = subscriber.try_init();
