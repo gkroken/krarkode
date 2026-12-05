@@ -44,3 +44,8 @@ pull requests. The rest is Atelier's own.
   Console, or "Krarkode: Rename Ark Session…") changes what it is called, not its id
   (its folder, and in Atelier its saved workspace). "Create Ark Session With Name…"
   still picks the id.
+- **Shiny apps and other local web apps** (Ark's show_url) show in the Viewer, through
+  code-server's port proxy, with a link to open them in the browser.
+- `krarkode.runSelection` takes an optional code string, so other extensions can run
+  code in the Console (Atelier forwards Quarto's R cells through it).
+- After a window reload the Console shows the running session again.
