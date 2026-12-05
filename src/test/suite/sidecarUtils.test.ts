@@ -32,7 +32,7 @@ suite('Sidecar/session utils', () => {
         const invalidConfig = {
             get: () => 'invalid',
         } as unknown as vscode.WorkspaceConfiguration;
-        assert.strictEqual(getArkLogLevel(invalidConfig), 'inherit');
+        assert.strictEqual(getArkLogLevel(invalidConfig), 'warn');
     });
 
     test('mergeRustLogDirective appends when no existing RUST_LOG', () => {
