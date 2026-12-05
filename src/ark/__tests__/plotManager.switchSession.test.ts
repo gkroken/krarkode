@@ -201,6 +201,24 @@ describe('PlotManager.switchSession', () => {
         expect(webview.html).not.toBe('');
     });
 
+    test('the side bar shows the plot alone until a thumbnail layout is picked', () => {
+        const view = (kind: 'view' | 'panel'): WebviewSurface => ({
+            kind,
+            webview: { html: '', onDidReceiveMessage: vi.fn(), postMessage: vi.fn(), cspSource: 'csp', asWebviewUri: (u: unknown) => u } as any,
+            onDidDispose: vi.fn() as any,
+            reveal: vi.fn(),
+            close: vi.fn(),
+            setTitle: vi.fn(),
+        });
+        (manager as any).initPanel(view('view'));
+        expect((manager as any).previewLayout).toBe('hidden');
+        (manager as any).initPanel(view('panel'));
+        expect((manager as any).previewLayout).toBe('multirow');
+        (manager as any).cyclePreviewLayout();
+        (manager as any).initPanel(view('view'));
+        expect((manager as any).previewLayout).toBe('scroll');
+    });
+
     test('renders webview when new session has plots', () => {
         (manager as any).panel = panelSurface(mockPanel as any);
         setSessionPlots('s2', [{ id: 'p1', base64Data: 'AAAA', mimeType: 'image/png' }]);

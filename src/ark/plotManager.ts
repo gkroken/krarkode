@@ -42,6 +42,8 @@ export class PlotManager implements vscode.Disposable {
     private currentZoom = 100;
     private fullWindow = false;
     private previewLayout: PreviewLayout = 'multirow';
+    /** The user picked a thumbnail layout; until then the side bar shows the plot alone. */
+    private layoutChosen = false;
     private renderSource?: DynamicPlotSource;
     private renderTimeout?: NodeJS.Timeout;
     private lastRenderSize: { width: number; height: number; dpr: number } | undefined;
@@ -531,6 +533,10 @@ export class PlotManager implements vscode.Disposable {
     private initPanel(panel: WebviewSurface): void {
         this.panel = panel;
         this.webviewReady = false;
+        if (!this.layoutChosen) {
+            // A side-bar view is short: thumbnails would leave the plot little room.
+            this.previewLayout = panel.kind === 'view' ? 'hidden' : 'multirow';
+        }
 
         panel.onDidDispose(() => {
             if (this.panel === panel) {
@@ -732,6 +738,7 @@ export class PlotManager implements vscode.Disposable {
     }
 
     private cyclePreviewLayout(): void {
+        this.layoutChosen = true;
         switch (this.previewLayout) {
             case 'multirow':
                 this.previewLayout = 'scroll';

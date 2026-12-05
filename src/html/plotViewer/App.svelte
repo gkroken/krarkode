@@ -171,7 +171,11 @@
 
 <svelte:window onresize={() => postResizeMessage()} onkeydown={handleKeydown} />
 
-<div class="plot-area" style:height={plotStore.largePlotHeight} style:flex={plotStore.largePlotHeight ? 'none' : undefined}>
+<div
+    class="plot-area"
+    style:height={plotStore.layout === 'hidden' ? undefined : plotStore.largePlotHeight}
+    style:flex={plotStore.largePlotHeight && plotStore.layout !== 'hidden' ? 'none' : undefined}
+>
     {#if !plotStore.fullWindow}
         <Toolbar {sendCommand} />
     {/if}
@@ -188,11 +192,13 @@
 </div>
 
 {#if !plotStore.fullWindow}
+    {#if plotStore.layout !== 'hidden'}
     <DragHandler
         onDragStart={() => { plotStore.handlerDragging = true; }}
         onDrag={(newHeight) => { plotStore.largePlotHeight = `${newHeight}px`; }}
         onDragEnd={() => { plotStore.handlerDragging = false; postResizeMessage(true); }}
     />
+    {/if}
     <SmallPlots
         plots={plotStore.plots}
         activeIndex={plotStore.currentIndex}
