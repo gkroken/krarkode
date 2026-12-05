@@ -106,10 +106,18 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
         session?.detach();
         this.sessions.delete(name);
         void this.context.workspaceState.update(TRANSCRIPT_KEY + name, undefined);
-        if (this.active === name) {
+        const wasActive = this.active === name;
+        if (wasActive) {
             this.active = undefined;
         }
-        void this.refreshNames().then(() => {
+        void this.refreshNames().then(async () => {
+            // Like Positron: shutting down the session shown moves to another one.
+            const next = this.names.find((n) => n !== name);
+            if (wasActive && !this.active && next) {
+                await this.host.activate(next);
+                await this.attach(next, { reveal: false });
+                return;
+            }
             this.sendTranscript();
             this.sendState();
         });
