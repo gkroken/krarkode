@@ -20,6 +20,8 @@ export interface ConsoleHost {
     sidecarEnv(): NodeJS.ProcessEnv;
     /** Makes `name` the active session (status bar, variables, where code runs). */
     activate(name: string): Promise<void>;
+    /** The active session's name, if any. */
+    activeName(): string | undefined;
     newSession(): Promise<void>;
     restart(name: string): Promise<void>;
     stop(name: string): Promise<void>;
@@ -125,14 +127,34 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
         });
     }
 
-    /** The active session changed elsewhere (status bar, editor): follow it if open. */
+    /**
+     * The active session changed elsewhere (status bar, editor): follow it, if its
+     * console is open or the Console shows no session (after a window reload).
+     */
     async follow(name: string | undefined): Promise<void> {
         if (!name || name === this.active) {
             return;
         }
-        if (this.sessions.has(name)) {
+        if (this.sessions.has(name) || (!this.active && this.viewReady)) {
             await this.attach(name, { reveal: false });
         }
+    }
+
+    /**
+     * After a window reload the sessions still run but the Console knows none: show
+     * the active one, or the only one. Returns whether it attached.
+     */
+    private async adoptRunningSession(): Promise<boolean> {
+        const active = this.host.activeName();
+        const name = active && this.names.includes(active) ? active : this.names.length === 1 ? this.names[0] : undefined;
+        if (!name) {
+            return false;
+        }
+        if (name !== active) {
+            await this.host.activate(name);
+        }
+        await this.attach(name, { reveal: false });
+        return true;
     }
 
     /** Session names or labels changed: resend the picker. */
@@ -249,6 +271,9 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
             case 'ready':
                 this.viewReady = true;
                 await this.refreshNames();
+                if (!this.active && (await this.adoptRunningSession())) {
+                    break;
+                }
                 this.sendTranscript();
                 this.sendState();
                 break;

@@ -489,6 +489,7 @@ export class ArkSessionManager {
                 }
                 return env;
             },
+            activeName: () => this.activeEntryName,
             activate: async (name) => {
                 const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name);
                 if (entry) {

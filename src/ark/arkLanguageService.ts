@@ -68,6 +68,12 @@ export class ArkLanguageService implements vscode.Disposable {
     private connectionFile: string | undefined;
     private lspPort: number | undefined;
     private isIntentionallyRestarting: boolean = false;
+    /**
+     * Counts starts. A restart kills the sidecar of the start in flight, whose failure
+     * can arrive after the restart has cleared isIntentionallyRestarting (the process's
+     * 'close' event comes late): a start that is no longer the latest fails quietly.
+     */
+    private startGeneration = 0;
 
     constructor() {
         this.outputChannel = getLogger().createChannel('lsp', LogCategory.Session);
@@ -128,6 +134,7 @@ export class ArkLanguageService implements vscode.Disposable {
     }
 
     private async startLanguageService(): Promise<void> {
+        const generation = ++this.startGeneration;
         const documentSelector: DocumentFilter[] = [{ language: 'r' }, { language: 'rmd' }];
         const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
         const cwd = workspaceFolder ? workspaceFolder.uri.fsPath : os.homedir();
@@ -143,7 +150,7 @@ export class ArkLanguageService implements vscode.Disposable {
             // SIGKILL's the current sidecar.  The in-flight startLanguageService
             // will see the process die and land here — that is expected, not an
             // error the user should see.
-            if (this.isIntentionallyRestarting) {
+            if (this.isIntentionallyRestarting || generation !== this.startGeneration) {
                 const message = err instanceof Error ? err.message : 'Unknown error';
                 getLogger().log(
                     'lsp',

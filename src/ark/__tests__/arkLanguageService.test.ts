@@ -322,4 +322,22 @@ describe('isIntentionallyRestarting suppresses error', () => {
 
         service.dispose();
     });
+
+    test('a start that a newer one superseded fails quietly, after the restart flag is cleared', async () => {
+        const { ArkLanguageService } = await import('../arkLanguageService');
+        const service = new ArkLanguageService();
+        await new Promise((r) => setTimeout(r, 200));
+        vi.clearAllMocks();
+
+        // Its sidecar is killed by a restart; the failure arrives late.
+        (service as any).startArkKernel = () =>
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Ark sidecar exited with code null')), 50));
+        const first = (service as any).startLanguageService();
+        (service as any).startGeneration++; // the restart's own start began
+        (service as any).isIntentionallyRestarting = false;
+        await first;
+
+        expect(mockShowErrorMessage).not.toHaveBeenCalled();
+        service.dispose();
+    });
 });
