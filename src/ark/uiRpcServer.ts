@@ -4,13 +4,18 @@
  * one JSON request per line in, one JSON reply per line out (uiRpc.ts).
  *
  * The socket lives in a directory only this user can enter, so only this user's
- * processes can connect.
+ * processes can connect. The newest server names its socket in `current` there: a
+ * console that outlives its window (a browser reload restarts the extension host,
+ * but the console's terminal survives) reconnects to that one.
  */
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { answerUiRpcLine, UiHost } from './uiRpc';
+
+/** ark-sidecar's ui_rpc.rs CURRENT_FILE. */
+export const CURRENT_FILE = 'current';
 
 export class UiRpcServer {
     private readonly server: net.Server;
@@ -44,7 +49,23 @@ export class UiRpcServer {
                 resolve();
             });
         });
+        server.writeCurrent();
         return server;
+    }
+
+    private get currentFile(): string {
+        return path.join(path.dirname(this.socketPath), CURRENT_FILE);
+    }
+
+    /** Names this socket in `current`, atomically (a console may be reading it). */
+    private writeCurrent(): void {
+        const tmp = `${this.currentFile}.${process.pid}.tmp`;
+        try {
+            fs.writeFileSync(tmp, this.socketPath, { mode: 0o600 });
+            fs.renameSync(tmp, this.currentFile);
+        } catch (err) {
+            this.log(`UI RPC: couldn't write ${this.currentFile}: ${err instanceof Error ? err.message : err}`);
+        }
     }
 
     private serve(socket: net.Socket): void {
@@ -80,6 +101,14 @@ export class UiRpcServer {
             fs.unlinkSync(this.socketPath);
         } catch {
             // Already gone.
+        }
+        try {
+            // Only if it still names this socket: a newer window's stays.
+            if (fs.readFileSync(this.currentFile, 'utf8').trim() === this.socketPath) {
+                fs.unlinkSync(this.currentFile);
+            }
+        } catch {
+            // None.
         }
     }
 }

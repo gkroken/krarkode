@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, test, vi } from 'vitest';
 import { answerUiRpcLine, handleUiRpc, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND, UiHost, UiRpcError } from '../uiRpc';
-import { UiRpcServer } from '../uiRpcServer';
+import { CURRENT_FILE, UiRpcServer } from '../uiRpcServer';
 
 function fakeHost(overrides: Partial<UiHost> = {}): UiHost {
     return {
@@ -141,6 +141,23 @@ describe('UiRpcServer', () => {
         fs.chmodSync(dir, 0o755);
         try {
             await expect(UiRpcServer.start(fakeHost(), () => {}, dir)).rejects.toThrow(/not private/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test("the newest server is named in 'current'; disposing an older one leaves it", async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-rpc-current-'));
+        const current = path.join(dir, CURRENT_FILE);
+        try {
+            const first = await UiRpcServer.start(fakeHost(), () => {}, dir);
+            expect(fs.readFileSync(current, 'utf8')).toBe(first.socketPath);
+            const second = await UiRpcServer.start(fakeHost(), () => {}, dir);
+            expect(fs.readFileSync(current, 'utf8')).toBe(second.socketPath);
+            first.dispose();
+            expect(fs.readFileSync(current, 'utf8')).toBe(second.socketPath);
+            second.dispose();
+            expect(fs.existsSync(current)).toBe(false);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
