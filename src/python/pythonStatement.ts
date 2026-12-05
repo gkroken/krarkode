@@ -80,6 +80,23 @@ export function pythonStatementAt(lines: string[], line: number): { start: numbe
     if (start >= lines.length) {
         return undefined;
     }
+    // On an else/elif/except/finally: the whole statement, from its header, as
+    // Positron runs it (the clause alone is a SyntaxError).
+    if (CLAUSE.test(lines[start])) {
+        const clauseIndent = indentOf(lines[start]);
+        for (let i = start - 1; i >= 0; i--) {
+            if (blank(lines[i]) || indentOf(lines[i]) > clauseIndent) {
+                continue;
+            }
+            if (indentOf(lines[i]) < clauseIndent) {
+                break;
+            }
+            if (!CLAUSE.test(lines[i])) {
+                start = i;
+                break;
+            }
+        }
+    }
     let end = logicalEnd(lines, start);
     // Decorators: on to the def or class they decorate.
     while (/^\s*@/.test(lines[start]) && end + 1 < lines.length && /^\s*@/.test(lines[end]) && !opensBlock(lines, start, end)) {

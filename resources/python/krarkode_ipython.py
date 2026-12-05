@@ -11,6 +11,9 @@
 # HTML file by a Plotly renderer registered once plotly is imported). matplotlib needs
 # nothing: its inline backend's PNGs go to Plots like any kernel's images.
 
+import itertools
+import os
+import reprlib
 import sys
 import time
 import types
@@ -44,8 +47,11 @@ def _is_ndarray(obj):
 
 
 def _short(text, limit=MAX_VALUE):
-    text = " ".join(str(text).split())
-    if len(text) > limit:
+    text = str(text)
+    long = len(text) > limit
+    # Cut before normalising whitespace: the text can be a value's whole repr.
+    text = " ".join(text[: limit * 2].split())
+    if long or len(text) > limit:
         return text[: limit - 1] + "…", True
     return text, False
 
@@ -57,49 +63,74 @@ def _safe_len(obj):
         return 0
 
 
+# Item previews: reprlib is bounded for builtins (a list of big lists stays short).
+_ITEM_REPR = reprlib.Repr()
+_ITEM_REPR.maxstring = 40
+_ITEM_REPR.maxother = 40
+_ITEM_REPR.maxlist = _ITEM_REPR.maxtuple = _ITEM_REPR.maxset = _ITEM_REPR.maxfrozenset = 6
+_ITEM_REPR.maxdict = 4
+_ITEM_REPR.maxlevel = 2
+
+
+def _item(value):
+    return _short(_ITEM_REPR.repr(value), 40)[0]
+
+
 def _preview(items):
-    return ", ".join(_short(repr(v), 40)[0] for v in items)
+    return ", ".join(_item(v) for v in items)
 
 
 def describe(obj):
-    """(display_value, display_type, kind, length, has_children) for one value."""
+    """(display_value, display_type, kind, length, has_children) for one value.
+
+    Its cost is bounded by the preview, not the value: only the first PREVIEW_ITEMS
+    items or MAX_VALUE characters are read, as this runs for every variable after
+    every cell (a 200 MB string or a 10M-item list costs no more than a small one).
+    """
     type_name = type(obj).__name__
     if obj is None:
         return "None", "NoneType", "empty", 0, False
     if isinstance(obj, bool):
         return repr(obj), "bool", "boolean", 1, False
     if isinstance(obj, (int, float, complex)):
+        if isinstance(obj, int) and obj.bit_length() > 4 * MAX_VALUE:
+            return f"<int of {obj.bit_length()} bits>", type_name, "number", 1, False
         return repr(obj), type_name, "number", 1, False
     if isinstance(obj, str):
-        return repr(obj), "str", "string", len(obj), False
+        value = repr(obj[:MAX_VALUE]) + ("…" if len(obj) > MAX_VALUE else "")
+        return value, "str", "string", len(obj), False
     if isinstance(obj, (bytes, bytearray)):
-        return repr(obj[:PREVIEW_ITEMS * 4]), f"{type_name} [{len(obj)}]", "bytes", len(obj), False
+        return repr(obj[: PREVIEW_ITEMS * 4]), f"{type_name} [{len(obj)}]", "bytes", len(obj), False
     if _is_dataframe(obj):
         rows, cols = obj.shape
-        names = [str(c) for c in list(obj.columns)[:PREVIEW_ITEMS]]
+        names = [str(c) for c in obj.columns[:PREVIEW_ITEMS]]
         return f"[{rows} rows x {cols} columns] " + ", ".join(names), f"DataFrame [{rows}x{cols}]", "table", cols, cols > 0
     if _is_series(obj):
         n = len(obj)
-        return _preview(list(obj[:PREVIEW_ITEMS])), f"{type_name} {obj.dtype} [{n}]", "collection", n, n > 0
+        head = obj.iloc[:PREVIEW_ITEMS] if hasattr(obj, "iloc") else obj.head(PREVIEW_ITEMS)
+        return _preview(head.tolist()), f"{type_name} {obj.dtype} [{n}]", "collection", n, n > 0
     if _is_ndarray(obj):
         shape = "x".join(str(d) for d in obj.shape)
-        flat = obj.ravel()[:PREVIEW_ITEMS]
-        return _preview(flat.tolist()), f"ndarray {obj.dtype} [{shape}]", "collection", int(obj.shape[0]) if obj.ndim else 1, obj.ndim > 0 and obj.size > 0
+        head = obj.flat[:PREVIEW_ITEMS]  # only those items, even for a non-contiguous array
+        return _preview(head.tolist()), f"ndarray {obj.dtype} [{shape}]", "collection", int(obj.shape[0]) if obj.ndim else 1, obj.ndim > 0 and obj.size > 0
     if isinstance(obj, dict):
-        items = list(obj.items())[:PREVIEW_ITEMS]
-        value = "{" + ", ".join(f"{_short(repr(k), 30)[0]}: {_short(repr(v), 30)[0]}" for k, v in items) + "}"
+        items = itertools.islice(obj.items(), PREVIEW_ITEMS)
+        value = "{" + ", ".join(f"{_item(k)}: {_item(v)}" for k, v in items) + "}"
         return value, f"{type_name} [{len(obj)}]", "map", len(obj), len(obj) > 0
-    if isinstance(obj, (list, tuple, set, frozenset, range)):
-        items = list(obj)[:PREVIEW_ITEMS] if not isinstance(obj, range) else []
-        value = repr(obj) if isinstance(obj, range) else _preview(items)
+    if isinstance(obj, range):
+        return repr(obj), f"range [{len(obj)}]", "collection", len(obj), False
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        value = _preview(itertools.islice(obj, PREVIEW_ITEMS))
+        if len(obj) > PREVIEW_ITEMS:
+            value += ", …"
         if isinstance(obj, list):
             value = f"[{value}]"
         elif isinstance(obj, tuple):
             value = f"({value})"
-        elif not isinstance(obj, range):
+        else:
             value = "{" + value + "}"
-        n = _safe_len(obj)
-        return value, f"{type_name} [{n}]", "collection", n, n > 0 and not isinstance(obj, range)
+        n = len(obj)
+        return value, f"{type_name} [{n}]", "collection", n, n > 0
     if isinstance(obj, (types.FunctionType, types.BuiltinFunctionType, types.MethodType)):
         try:
             import inspect
@@ -116,6 +147,8 @@ def describe(obj):
         title = getattr(getattr(getattr(obj, "layout", None), "title", None), "text", None)
         value = f"{traces} trace{'s' if traces != 1 else ''}" + (f": {title}" if title else "")
         return value, f"plotly {type_name}", "other", 0, False
+    # Any other object: its own __repr__, whose cost we can't bound. Variables.snapshot
+    # describes such an object once, not after every cell (see REDESCRIBE).
     attrs = _attributes(obj)
     return repr(obj), type_name, "other", len(attrs), len(attrs) > 0
 
@@ -128,16 +161,28 @@ def _attributes(obj):
     return {k: v for k, v in names.items() if not k.startswith("_")}
 
 
+def _size(obj):
+    """Bytes, cheaply: sys.getsizeof on a pandas object reads every string in it."""
+    try:
+        if _is_ndarray(obj):
+            return int(obj.nbytes)
+        if _module_name(obj) == "pandas" and hasattr(obj, "memory_usage"):
+            usage = obj.memory_usage(deep=False)
+            return int(usage.sum() if hasattr(usage, "sum") else usage)
+        if _is_dataframe(obj) or _is_series(obj):
+            return int(obj.estimated_size())  # polars
+        return sys.getsizeof(obj)
+    except Exception:
+        return 0
+
+
 def variable(key, name, obj):
     try:
         value, display_type, kind, length, has_children = describe(obj)
     except Exception as err:  # a broken __repr__ mustn't break the side bar
         value, display_type, kind, length, has_children = f"<{type(err).__name__}>", type(obj).__name__, "other", 0, False
     value, truncated = _short(value)
-    try:
-        size = sys.getsizeof(obj)
-    except Exception:
-        size = 0
+    size = _size(obj)
     module = type(obj).__module__
     return {
         "access_key": key,
@@ -158,21 +203,22 @@ def variable(key, name, obj):
 def children(obj):
     """[(access_key, display name, value)] of a value's children, and how many there are."""
     if _is_dataframe(obj):
-        cols = list(obj.columns)
-        return [(str(i), str(c), obj[c]) for i, c in enumerate(cols[:MAX_CHILDREN])], len(cols)
+        cols = obj.columns[:MAX_CHILDREN]
+        column = (lambda i, c: obj.iloc[:, i]) if hasattr(obj, "iloc") else (lambda i, c: obj[c])
+        return [(str(i), str(c), column(i, c)) for i, c in enumerate(cols)], len(obj.columns)
     if _is_series(obj):
         index = list(obj.index[:MAX_CHILDREN])
         return [(str(i), str(k), obj.iloc[i]) for i, k in enumerate(index)], len(obj)
     if _is_ndarray(obj):
         return [(str(i), f"[{i}]", obj[i]) for i in range(min(len(obj), MAX_CHILDREN))], len(obj)
     if isinstance(obj, dict):
-        keys = list(obj.keys())
-        return [(str(i), repr(k), obj[k]) for i, k in enumerate(keys[:MAX_CHILDREN])], len(keys)
+        items = itertools.islice(obj.items(), MAX_CHILDREN)
+        return [(str(i), _item(k), v) for i, (k, v) in enumerate(items)], len(obj)
     if isinstance(obj, (list, tuple)):
         return [(str(i), f"[{i}]", v) for i, v in enumerate(obj[:MAX_CHILDREN])], len(obj)
     if isinstance(obj, (set, frozenset)):
-        items = list(obj)
-        return [(str(i), f"{{{i}}}", v) for i, v in enumerate(items[:MAX_CHILDREN])], len(items)
+        items = itertools.islice(obj, MAX_CHILDREN)
+        return [(str(i), f"{{{i}}}", v) for i, v in enumerate(items)], len(obj)
     attrs = list(_attributes(obj).items())
     return [(k, k, v) for k, v in attrs[:MAX_CHILDREN]], len(attrs)
 
@@ -190,12 +236,27 @@ def resolve(namespace, path):
     return obj
 
 
+# Values that can't change while bound to the same name (a new value is a new object),
+# and objects of other types, whose __repr__ may be slow: described once, again only
+# when the name is bound to another object. So an object's attributes changing in place
+# shows on the next "list", not on the next cell.
+REDESCRIBE_SKIP = (str, bytes, int, float, complex, bool, tuple, frozenset, range, type(None))
+
+
+def _keep(description):
+    return description["kind"] in ("other", "class", "function") or description["type_info"] in (
+        t.__qualname__ for t in REDESCRIBE_SKIP
+    )
+
+
 class Variables:
     def __init__(self, shell):
         self.shell = shell
         self.comms = []
         self.version = 0
         self.seen = {}
+        # name -> (the object, its description), to skip describing it again: see _keep.
+        self.described = {}
 
     def names(self):
         hidden = getattr(self.shell, "user_ns_hidden", {})
@@ -210,8 +271,18 @@ class Variables:
                 break
         return out
 
-    def snapshot(self):
-        variables = {name: variable(name, name, obj) for name, obj in self.names().items()}
+    def snapshot(self, fresh=False):
+        """Every variable described; fresh: also those described before (see _keep)."""
+        variables = {}
+        described = {}
+        for name, obj in self.names().items():
+            kept = self.described.get(name)
+            if not fresh and kept is not None and kept[0] is obj and _keep(kept[1]):
+                variables[name] = kept[1]
+            else:
+                variables[name] = variable(name, name, obj)
+            described[name] = (obj, variables[name])
+        self.described = described
         self.seen = {name: self._fingerprint(v) for name, v in variables.items()}
         return variables
 
@@ -231,7 +302,7 @@ class Variables:
         params = data.get("params") or {}
         try:
             if method == "list":
-                variables = sorted(self.snapshot().values(), key=lambda v: v["display_name"].lower())
+                variables = sorted(self.snapshot(fresh=True).values(), key=lambda v: v["display_name"].lower())
                 result = {"variables": variables, "length": len(variables), "version": self.version}
             elif method == "inspect":
                 path = [str(p) for p in params.get("path", [])]
@@ -280,9 +351,14 @@ class Variables:
 class Ui:
     """The positron.ui comms: where show_html_file goes."""
 
+    # Files the Viewer may still show (it keeps a few pages of history); older ones go,
+    # as a loop showing figures would otherwise fill the disk (a Plotly file is ~5 MB).
+    KEEP_FILES = 10
+
     def __init__(self):
         self.comms = []
         self.folder = None
+        self.files = []
 
     def open(self, comm, _msg):
         self.comms.append(comm)
@@ -303,10 +379,20 @@ class Ui:
         import tempfile
 
         if self.folder is None:
+            import atexit
+            import shutil
+
             self.folder = tempfile.mkdtemp(prefix="krarkode-viewer-")
+            atexit.register(shutil.rmtree, self.folder, True)
         fd, path = tempfile.mkstemp(suffix=".html", dir=self.folder)
         with open(fd, "w", encoding="utf-8") as f:
             f.write(html)
+        self.files.append(path)
+        while len(self.files) > self.KEEP_FILES:
+            try:
+                os.remove(self.files.pop(0))
+            except OSError:
+                pass
         event = {
             "jsonrpc": "2.0",
             "method": "show_html_file",

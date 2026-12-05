@@ -37,5 +37,10 @@ P5. Atelier: browser checks for a Python session (Console, variables, a plot), d
     Jupyter extension's API), so it is tried and kept only if the Python extension
     still works; otherwise documented as not done.
 
+Known limits: Variables notices a change by a value's preview, type and length, so a
+change past the preview (big[100] in a list) shows on the next refresh, not after the
+cell; an object of another type (its own __repr__) is described once, again when the
+name gets a new object or on refresh. The Viewer keeps the last 10 Plotly files.
+
 Out of scope for now: the data explorer for DataFrames (View() for pandas), Python
 help pages, saving a Python session's objects on suspend (Positron doesn't either).

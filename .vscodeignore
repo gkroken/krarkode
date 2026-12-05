@@ -71,3 +71,4 @@ Thumbs.db
 .pnpm-store/**
 .logs/**
 atelier/**
+resources/python/test_*.py

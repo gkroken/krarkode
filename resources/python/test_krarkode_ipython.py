@@ -1,0 +1,108 @@
+# Tests for krarkode_ipython (run by scripts/atelier-check.sh; not shipped in the .vsix).
+import time
+import tracemalloc
+import unittest
+
+import krarkode_ipython as k
+
+
+class Shell:
+    def __init__(self, ns):
+        self.user_ns = ns
+        self.user_ns_hidden = {}
+
+
+def cost(value):
+    """Seconds and peak bytes allocated to describe value."""
+    tracemalloc.start()
+    start = time.perf_counter()
+    k.variable("v", "v", value)
+    seconds = time.perf_counter() - start
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    return seconds, peak
+
+
+class DescribeCost(unittest.TestCase):
+    """Describing runs for every variable after every cell: a big value must cost about
+    as much as a small one (krarkode-5f1ed61-F1)."""
+
+    def test_big_values_cost_what_small_ones_do(self):
+        big = {
+            "str": "x " * 10_000_000,
+            "bytes": b"x" * 20_000_000,
+            "list": list(range(2_000_000)),
+            "tuple": tuple(range(2_000_000)),
+            "set": set(range(1_000_000)),
+            "dict": {i: [i] for i in range(1_000_000)},
+            "nested": [list(range(1_000_000))] * 3,
+            "int": 7 ** 200_000,
+        }
+        for name, value in big.items():
+            with self.subTest(name):
+                seconds, peak = cost(value)
+                self.assertLess(seconds, 0.05, f"{name}: {seconds:.3f} s")
+                self.assertLess(peak, 256 * 1024, f"{name}: {peak} bytes")
+
+    def test_values_still_read_well(self):
+        self.assertEqual(k.describe([1, 2, 3])[:3], ("[1, 2, 3]", "list [3]", "collection"))
+        self.assertEqual(k.describe({"a": 1})[:3], ("{'a': 1}", "dict [1]", "map"))
+        self.assertEqual(k.describe("hi")[:3], ("'hi'", "str", "string"))
+        value = k.variable("s", "s", "y" * 1000)
+        self.assertTrue(value["is_truncated"])
+        self.assertLessEqual(len(value["display_value"]), k.MAX_VALUE)
+        self.assertTrue(k.describe(list(range(100)))[0].endswith(", …]"))
+        self.assertEqual(k.describe({1, 2})[3], 2)
+
+    def test_children_of_a_big_dict_are_bounded(self):
+        kids, total = k.children({i: i for i in range(100_000)})
+        self.assertEqual((len(kids), total), (k.MAX_CHILDREN, 100_000))
+
+
+class Snapshot(unittest.TestCase):
+    def test_an_objects_repr_runs_once_until_it_is_replaced_or_listed(self):
+        calls = []
+
+        class Slow:
+            def __repr__(self):
+                calls.append(1)
+                return "<slow>"
+
+        shell = Shell({"a": Slow(), "n": 1})
+        variables = k.Variables(shell)
+        variables.snapshot()
+        variables.snapshot()
+        self.assertEqual(len(calls), 1)
+        shell.user_ns["a"] = Slow()
+        variables.snapshot()
+        self.assertEqual(len(calls), 2)
+        variables.snapshot(fresh=True)
+        self.assertEqual(len(calls), 3)
+
+    def test_a_list_changed_in_place_is_seen(self):
+        shell = Shell({"xs": [1, 2]})
+        variables = k.Variables(shell)
+        variables.snapshot()
+        shell.user_ns["xs"].append(3)
+        self.assertEqual(variables.snapshot()["xs"]["length"], 3)
+
+
+class Viewer(unittest.TestCase):
+    def test_only_the_last_files_are_kept(self):
+        class Comm:
+            def send(self, _):
+                pass
+
+        ui = k.Ui()
+        ui.comms.append(Comm())
+        for i in range(k.Ui.KEEP_FILES + 5):
+            self.assertTrue(ui.show_html(f"<p>{i}</p>", "t"))
+        import os
+
+        self.assertEqual(len(os.listdir(ui.folder)), k.Ui.KEEP_FILES)
+        with open(ui.files[-1]) as f:
+            self.assertEqual(f.read(), f"<p>{k.Ui.KEEP_FILES + 4}</p>")
+
+
+if __name__ == "__main__":
+    unittest.main()

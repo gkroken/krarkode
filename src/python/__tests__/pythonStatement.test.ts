@@ -32,6 +32,15 @@ describe('the Python statement at the cursor', () => {
         );
     });
 
+    test('on an else/elif/except/finally line, the whole statement from its header runs', () => {
+        const code = 'x = 0\nif a:\n    b()\nelif c:\n    d()\nelse:\n    e()\nf()';
+        const whole = 'if a:\n    b()\nelif c:\n    d()\nelse:\n    e()';
+        expect(at(code, 3)).toBe(whole);
+        expect(at(code, 5)).toBe(whole);
+        expect(at('try:\n    a()\nexcept E:\n    b()\nfinally:\n    c()', 4)).toBe('try:\n    a()\nexcept E:\n    b()\nfinally:\n    c()');
+        expect(at('for i in x:\n    if i:\n        a()\n    else:\n        b()', 3)).toBe('    if i:\n        a()\n    else:\n        b()');
+    });
+
     test('decorators come with their function', () => {
         expect(at('@a\n@b(1)\ndef f():\n    pass\nx', 0)).toBe('@a\n@b(1)\ndef f():\n    pass');
     });
