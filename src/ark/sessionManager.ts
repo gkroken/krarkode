@@ -13,6 +13,7 @@ import { formatArkRustLog, formatSidecarRustLog, getArkLogLevel } from './arkLog
 import { buildArkAttachScript, buildArkStartupScript, rStringLiteral } from './announceScripts';
 import * as tmuxUtil from './tmuxUtil';
 import type { ConsoleHost, ConsoleView } from '../console/consoleView';
+import { dedent, nextStatementLine, pythonStatementAt } from '../python/pythonStatement';
 import { findPythonInterpreter, hasIpykernel, installIpykernel, pythonKernelCommand, pythonStartupScript } from '../python/pythonKernel';
 
 type ArkKernelStatus = 'idle' | 'busy' | 'starting' | 'reconnecting' | 'unknown';
@@ -99,6 +100,7 @@ export class ArkSessionManager {
             vscode.commands.registerCommand('krarkode.createPythonSession', () =>
                 this.createSession(undefined, undefined, 'console', undefined, { language: 'python' }),
             ),
+            vscode.commands.registerCommand('krarkode.runPythonSelection', () => this.runPythonFromEditor()),
             vscode.commands.registerCommand('krarkode.createNamedArkSession', async () => {
                 const name = await vscode.window.showInputBox({
                     prompt: 'Name for the new Ark session (in Atelier, the name of a saved workspace brings it back)',
@@ -541,6 +543,55 @@ export class ArkSessionManager {
             .pop();
         own?.show(true);
         return own ?? vscode.window.activeTerminal;
+    }
+
+    /**
+     * Ctrl+Enter in a Python file, as in Positron: the selection, else the statement at
+     * the cursor (then the cursor moves to the next one), in the Python session the
+     * Console last used, starting one if there is none.
+     */
+    private async runPythonFromEditor(): Promise<void> {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor) {
+            return;
+        }
+        let code: string;
+        if (!editor.selection.isEmpty) {
+            code = editor.document.getText(editor.selection);
+        } else {
+            const lines = editor.document.getText().split(/\r?\n/);
+            const range = pythonStatementAt(lines, editor.selection.active.line);
+            if (!range) {
+                return;
+            }
+            code = lines.slice(range.start, range.end + 1).join('\n');
+            const next = nextStatementLine(lines, range.end);
+            if (next >= editor.document.lineCount) {
+                const last = editor.document.lineAt(editor.document.lineCount - 1);
+                await editor.edit((e) => e.insert(last.range.end, '\n'));
+            }
+            const target = new vscode.Position(Math.min(next, editor.document.lineCount - 1), 0);
+            const position = target.with({ character: editor.document.lineAt(target.line).firstNonWhitespaceCharacterIndex });
+            editor.selection = new vscode.Selection(position, position);
+            editor.revealRange(new vscode.Range(position, position));
+        }
+        code = dedent(code);
+        if (code.trim() === '') {
+            return;
+        }
+        let entry = await sessionRegistry.getSessionInLanguage('python');
+        if (!entry) {
+            await this.createSession(undefined, undefined, 'editor', undefined, { language: 'python' });
+            entry = await sessionRegistry.getSessionInLanguage('python');
+            if (!entry) {
+                return;
+            }
+        }
+        if ((await this.runInConsole(entry, code)) !== 'done') {
+            void vscode.window.showWarningMessage('Python sessions run in the Console panel: set krarkode.ark.console.ui to "panel".');
+            return;
+        }
+        await sessionRegistry.updateSessionAttachmentValidated(entry.name, new Date().toISOString());
     }
 
     /** Stops the session and starts a new one with the same name and R; the console stays. */

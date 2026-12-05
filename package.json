@@ -155,6 +155,12 @@
           "scope": "window",
           "markdownDescription": "Where an Ark session's R console opens."
         },
+        "krarkode.python.runInConsole": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Ctrl+Enter and Shift+Enter in a Python file run the line or statement in the Console's Python session, as in Positron. Off: the keys do what the Python extension makes them do (Shift+Enter runs the selection in a terminal)."
+        },
         "krarkode.ark.console.commandTemplate": {
           "type": "string",
           "default": "{sidecarPath} console --connection-file {connectionFile}",
@@ -399,6 +405,12 @@
         "category": "Krarkode"
       },
       {
+        "command": "krarkode.runPythonSelection",
+        "title": "Run Python Line or Selection in the Console",
+        "category": "Krarkode",
+        "enablement": "editorLangId == python"
+      },
+      {
         "command": "krarkode.createPythonSession",
         "title": "Create Python Session",
         "category": "Krarkode"
@@ -580,6 +592,17 @@
       }
     ],
     "keybindings": [
+      {
+        "command": "krarkode.runPythonSelection",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "editorTextFocus && editorLangId == python && config.krarkode.python.runInConsole && !notebookEditorFocused"
+      },
+      {
+        "command": "krarkode.runPythonSelection",
+        "key": "shift+enter",
+        "when": "editorTextFocus && editorLangId == python && config.krarkode.python.runInConsole && !notebookEditorFocused && !findInputFocussed && !replaceInputFocussed"
+      },
       {
         "command": "krarkode.runSelection",
         "key": "ctrl+enter",

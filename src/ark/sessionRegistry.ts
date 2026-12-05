@@ -292,11 +292,16 @@ export async function setSessionLabelValidated(name: string, label: string | und
  * else the R session used most recently. A Python session never takes them over.
  */
 export async function getActiveRSessionValidated(): Promise<ArkSessionEntry | undefined> {
+    return getSessionInLanguage('r');
+}
+
+/** The active session if it is in that language, else the one in it used most recently. */
+export async function getSessionInLanguage(language: SessionLanguage): Promise<ArkSessionEntry | undefined> {
     const active = await getActiveSessionValidated();
-    if (active && languageOf(active) === 'r') {
+    if (active && languageOf(active) === language) {
         return active;
     }
-    const rSessions = (await loadRegistryValidated()).filter((e) => languageOf(e) === 'r');
-    rSessions.sort((a, b) => (b.lastAttachedAt ?? b.createdAt).localeCompare(a.lastAttachedAt ?? a.createdAt));
-    return rSessions[0];
+    const sessions = (await loadRegistryValidated()).filter((e) => languageOf(e) === language);
+    sessions.sort((a, b) => (b.lastAttachedAt ?? b.createdAt).localeCompare(a.lastAttachedAt ?? a.createdAt));
+    return sessions[0];
 }

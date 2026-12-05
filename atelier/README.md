@@ -57,5 +57,8 @@ pull requests. The rest is Atelier's own.
   interrupt, restart and stop work as for R. Python-highlighted input with `>>>`
   prompts, Tab completion from the kernel, and IPython's tracebacks. R code (the
   editor's Ctrl+Enter, Quarto's R cells) still goes to an R session, and Ark's
-  language server stays on R. Not yet: running `.py` code from the editor, Variables
-  and Plots for Python (`atelier/PYTHON.md`).
+  language server stays on R. Ctrl+Enter or Shift+Enter in a `.py` file runs the
+  selection, or the statement at the cursor (a whole `def`, `for` or `if`/`else`, open
+  brackets, decorators), in the Python session, starting one if needed, and moves to
+  the next statement; `krarkode.python.runInConsole: false` gives the keys back to the
+  Python extension. Not yet: Variables and Plots for Python (`atelier/PYTHON.md`).
