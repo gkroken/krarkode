@@ -14,6 +14,8 @@ import { VariablesManager } from './variables/variablesManager';
 import { DataExplorerManager } from './dataExplorer/dataExplorerManager';
 import * as util from './util';
 import type { ArkSessionEntry } from './ark/sessionRegistry';
+import * as sessionRegistry from './ark/sessionRegistry';
+import { LspSessionFollower } from './ark/lspSessionFollower';
 import { getLogger, LogCategory } from './logging/logger';
 import { runDoctor } from './doctor';
 import { ConfigurationWatcher } from './configurationWatcher';
@@ -129,6 +131,18 @@ export function activate(context: vscode.ExtensionContext): void {
         languageService?.suppressCloseWarning();
     });
 
+    const lspFollower = new LspSessionFollower(
+        async () => {
+            // A restarted kernel keeps its connection file's path; createdAt is new.
+            const r = await sessionRegistry.getActiveRSessionValidated();
+            return r && `${r.connectionFilePath}@${r.createdAt}`;
+        },
+        async () => {
+            await languageService?.restart();
+        },
+        (err) => getLogger().log('runtime', LogCategory.Core, 'error', `LSP restart failed: ${err}`),
+    );
+
     // When active session changes, attach sidecar to connection file
     sessionManager.setActiveSessionHandler((entry: ArkSessionEntry | undefined) => {
         const nextConnectionFile = entry?.connectionFilePath;
@@ -160,12 +174,9 @@ export function activate(context: vscode.ExtensionContext): void {
             sidecarManager.stop();
         }
 
-        // Restart LSP to pick up the new session (or fall back to background kernel)
-        if (languageService && connectionChanged) {
-            languageService.restart().catch((err) =>
-                getLogger().log('runtime', LogCategory.Core, 'error', `LSP restart failed: ${err}`),
-            );
-        }
+        // Restart the LSP if the R session it uses changed (or it falls back to its
+        // background kernel); a Python session never changes it.
+        void lspFollower.update();
     });
 
     codeExecutor = new CodeExecutor(() => languageService?.getClient());
