@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 
 export type ArkLogLevelSetting = 'inherit' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
 
-const DEFAULT_ARK_LOG_LEVEL: ArkLogLevelSetting = 'inherit';
+// warn, not inherit (Ark's info), which printed a line into the console for every request.
+const DEFAULT_ARK_LOG_LEVEL: ArkLogLevelSetting = 'warn';
 
 export function getArkLogLevel(config?: vscode.WorkspaceConfiguration): ArkLogLevelSetting {
     const value = (config ?? vscode.workspace.getConfiguration('krarkode.ark')).get<string>('logLevel');

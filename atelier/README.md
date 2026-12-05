@@ -22,3 +22,15 @@ The host needs only Docker. The build runs in `atelier/builder.Dockerfile`:
 
 Changes that fix upstream bugs are kept separate, so they can go back upstream as
 pull requests. The rest is Atelier's own.
+
+- **The console answers R's questions** (upstream PR TTTPOB/krarkode#4): `readline()`
+  and `menu()`, rstudioapi's password prompt and "save all", through Ark's stdin channel.
+- **A Console tab** next to the Terminal, like Positron's (`src/console`,
+  `src/html/console`), on the sidecar's `repl` mode: a session picker, new session,
+  interrupt, restart, shut down and clear; R-highlighted input with history, Tab
+  completion from Ark and multi-line editing; ANSI colours; `readline()` and password
+  prompts inline; a transcript per session that survives a window reload. The setting
+  `krarkode.ark.console.ui` = `terminal` brings back the terminal console.
+- **Running code with no session starts one**, named "R", or in Atelier after the
+  saved workspace of a suspended session (`src/atelier.ts`).
+- Ark's log level defaults to `warn`, so requests don't print lines into the console.

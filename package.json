@@ -54,6 +54,13 @@
       }
     ],
     "viewsContainers": {
+      "panel": [
+        {
+          "id": "krarkode-console",
+          "title": "Console",
+          "icon": "resources/variables-icon.svg"
+        }
+      ],
       "activitybar": [
         {
           "id": "krarkode-activity-bar",
@@ -63,6 +70,15 @@
       ]
     },
     "views": {
+      "krarkode-console": [
+        {
+          "id": "krarkodeConsole",
+          "name": "Console",
+          "type": "webview",
+          "icon": "$(terminal)",
+          "when": "config.krarkode.ark.console.ui != terminal"
+        }
+      ],
       "krarkode-activity-bar": [
         {
           "id": "krarkodeVariables",
@@ -98,7 +114,7 @@
         },
         "krarkode.ark.logLevel": {
           "type": "string",
-          "default": "inherit",
+          "default": "warn",
           "enum": [
             "inherit",
             "error",
@@ -110,7 +126,18 @@
           "scope": "window",
           "markdownDescription": "Log level for the Ark backend (sets RUST_LOG=ark=<level>). Use inherit to keep the current RUST_LOG."
         },
-"krarkode.ark.console.commandTemplate": {
+"krarkode.ark.console.ui": {
+          "type": "string",
+          "default": "panel",
+          "enum": ["panel", "terminal"],
+          "enumDescriptions": [
+            "A Console tab in the panel, next to the Terminal, like Positron's",
+            "A terminal running the sidecar's console (the command template below)"
+          ],
+          "scope": "window",
+          "markdownDescription": "Where an Ark session's R console opens."
+        },
+        "krarkode.ark.console.commandTemplate": {
           "type": "string",
           "default": "{sidecarPath} console --connection-file {connectionFile}",
           "scope": "window",
@@ -552,7 +579,8 @@
     "build:dataexplorer": "vite build --config vite.dataexplorer.config.ts",
     "build:variables": "vite build --config vite.variables.config.ts",
     "build:plotviewer": "vite build --config vite.plotviewer.config.ts",
-    "build": "pnpm run generate:types && pnpm run build:extension && pnpm run build:dataexplorer && pnpm run build:variables && pnpm run build:plotviewer",
+    "build:console": "vite build --config vite.console.config.ts",
+    "build": "pnpm run generate:types && pnpm run build:extension && pnpm run build:dataexplorer && pnpm run build:variables && pnpm run build:plotviewer && pnpm run build:console",
     "compile": "pnpm run build",
     "compile:dev": "pnpm run build",
     "watch:extension": "vite build --watch",

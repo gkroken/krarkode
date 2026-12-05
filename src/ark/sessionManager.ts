@@ -12,6 +12,7 @@ import { getLogger, LogCategory } from '../logging/logger';
 import { formatArkRustLog, formatSidecarRustLog, getArkLogLevel } from './arkLogLevel';
 import { buildArkAttachScript, buildArkStartupScript, rStringLiteral } from './announceScripts';
 import * as tmuxUtil from './tmuxUtil';
+import type { ConsoleHost, ConsoleView } from '../console/consoleView';
 
 type ArkKernelStatus = 'idle' | 'busy' | 'starting' | 'reconnecting' | 'unknown';
 
@@ -60,6 +61,11 @@ export class ArkSessionManager {
     private onBeforeSessionStop?: () => void;
     private kernelStatus: ArkKernelStatus | undefined;
     private statusQuickPick: vscode.QuickPick<StatusMenuItem> | undefined;
+    private consoleView: ConsoleView | undefined;
+    /** The session the status bar, variables and plots follow (setActiveSession). */
+    private activeEntryName: string | undefined;
+    /** Each session's R, for a restart after the session is gone from the registry. */
+    private readonly rBinaryOf = new Map<string, string | undefined>();
 
     constructor() {
         this.statusBarItem.command = 'krarkode.showArkSessionMenu';
@@ -69,7 +75,21 @@ export class ArkSessionManager {
 
     registerCommands(context: vscode.ExtensionContext): void {
         context.subscriptions.push(
-            vscode.commands.registerCommand('krarkode.createArkSession', () => this.createSession()),
+            // A name only from code (no session yet, or a restart); the palette passes none.
+            vscode.commands.registerCommand('krarkode.createArkSession', (name?: unknown) =>
+                this.createSession(typeof name === 'string' ? name : undefined),
+            ),
+            // In the terminal console, clicking into a session's console makes it the active session.
+            vscode.window.onDidChangeActiveTerminal(async (terminal) => {
+                const m = terminal && /^Ark Console: (.+)$/.exec(terminal.name);
+                if (!m || sessionRegistry.getActiveSessionName() === m[1]) {
+                    return;
+                }
+                const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === m[1]);
+                if (entry) {
+                    this.setActiveSession(entry);
+                }
+            }),
             vscode.commands.registerCommand('krarkode.attachArkSession', () => this.attachSession()),
             vscode.commands.registerCommand('krarkode.openArkConsole', () => this.openConsole()),
             vscode.commands.registerCommand('krarkode.stopArkSession', () => this.stopSession()),
@@ -118,6 +138,7 @@ export class ArkSessionManager {
         // Initialize with current active session
         const current = await sessionRegistry.getActiveSessionValidated();
         if (current) {
+            this.activeEntryName = current.name;
             this.updateStatusBar(current);
             handler(current);
         }
@@ -404,26 +425,99 @@ export class ArkSessionManager {
         return vscode.window.activeTerminal;
     }
 
-    private getActiveTerminalOrCreate(name: string): vscode.Terminal {
-        const existing = vscode.window.activeTerminal;
-        if (existing) {
-            return existing;
-        }
-        const terminal = vscode.window.createTerminal({ name });
-        terminal.show(true);
-        return terminal;
-    }
 
     private setActiveSession(entry: ArkSessionEntry | undefined): void {
+        this.activeEntryName = entry?.name;
         sessionRegistry.setActiveSessionName(entry?.name);
         this.kernelStatus = undefined;
         this.updateStatusBar(entry);
         this.updateStatusQuickPick();
         this.onActiveSessionChanged?.(entry);
+        if (this.usePanelConsole()) {
+            void this.consoleView?.follow(entry?.name);
+        }
     }
 
-    private async createSession(): Promise<void> {
-        const nameInput = await vscode.window.showInputBox({
+    /** krarkode.ark.console.ui: the Console panel (default) or a terminal. */
+    private usePanelConsole(): boolean {
+        return this.consoleView !== undefined && util.config().get<string>('krarkode.ark.console.ui') !== 'terminal';
+    }
+
+    setConsoleView(view: ConsoleView): void {
+        this.consoleView = view;
+    }
+
+    /** What the Console view needs from here. */
+    consoleHost(): ConsoleHost {
+        return {
+            sessionNames: async () => (await sessionRegistry.loadRegistryValidated()).map((e) => e.name),
+            connectionFile: async (name) =>
+                (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name)?.connectionFilePath,
+            sidecarPath: () => util.resolveSidecarPath(),
+            uiRpcSocket: () => this.uiRpcSocket,
+            sidecarEnv: () => {
+                const directive = formatSidecarRustLog(getArkLogLevel());
+                const env = { ...process.env };
+                if (directive) {
+                    env.RUST_LOG = env.RUST_LOG ? `${env.RUST_LOG},${directive}` : directive;
+                }
+                return env;
+            },
+            activate: async (name) => {
+                const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name);
+                if (entry) {
+                    await sessionRegistry.updateSessionAttachmentValidated(entry.name, nowIso());
+                    this.setActiveSession(entry);
+                }
+            },
+            newSession: () => this.createSession(),
+            restart: (name) => this.restartSession(name),
+            stop: async (name) => {
+                const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name);
+                if (entry) {
+                    await this.stopSessionEntry(entry);
+                } else {
+                    this.consoleView?.forget(name);
+                }
+            },
+            log: (message) => this.outputChannel.appendLine(message),
+        };
+    }
+
+    /**
+     * Runs code in the session's console: the Console panel, or the session's own
+     * console terminal (falling back to the active terminal).
+     */
+    async runInConsole(entry: ArkSessionEntry, text: string): Promise<vscode.Terminal | undefined | 'done'> {
+        if (this.usePanelConsole()) {
+            // e.g. after a window reload: the code's session becomes the one the status
+            // bar, variables and plots follow.
+            if (this.activeEntryName !== entry.name) {
+                this.setActiveSession(entry);
+            }
+            await this.consoleView!.execute(entry.name, text);
+            return 'done';
+        }
+        const own = vscode.window.terminals
+            .filter((t) => t.name === `Ark Console: ${entry.name}` && t.exitStatus === undefined)
+            .pop();
+        own?.show(true);
+        return own ?? vscode.window.activeTerminal;
+    }
+
+    /** Stops the session and starts a new one with the same name and R; the console stays. */
+    private async restartSession(name: string): Promise<void> {
+        const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name);
+        const rBinary = entry?.rBinaryPath ?? this.rBinaryOf.get(name);
+        this.consoleView?.restarting(name);
+        if (entry) {
+            await this.stopSessionEntry(entry, { keepConsole: true, quiet: true });
+        }
+        await this.createSession(name, rBinary);
+    }
+
+    private async createSession(name?: string, rBinary?: string): Promise<void> {
+        const nameInput = name ?? await vscode.window.showInputBox({
             prompt: 'Ark session name',
             placeHolder: 'analysis',
             ignoreFocusOut: true,
@@ -436,7 +530,7 @@ export class ArkSessionManager {
         const sessionName = normalizeSessionName(nameInput);
 
         // Collect R binary candidates and let user choose
-        const selectedRBinary = await this.selectRBinary();
+        const selectedRBinary = rBinary ?? (await this.selectRBinary());
         if (!selectedRBinary) {
             return;
         }
@@ -492,6 +586,7 @@ export class ArkSessionManager {
                 }
                 const tmuxWindowName = windowName;
 
+                this.rBinaryOf.set(sessionName, selectedRBinary);
                 const entry: ArkSessionEntry = {
                     name: sessionName,
                     mode: 'tmux',
@@ -863,7 +958,10 @@ export class ArkSessionManager {
         }
     }
 
-    private async stopSessionEntry(entry: ArkSessionEntry): Promise<void> {
+    private async stopSessionEntry(
+        entry: ArkSessionEntry,
+        options: { keepConsole?: boolean; quiet?: boolean } = {},
+    ): Promise<void> {
         // Notify listeners before killing the kernel so they can suppress
         // "connection closed unexpectedly" warnings from the LSP client.
         this.onBeforeSessionStop?.();
@@ -894,9 +992,14 @@ export class ArkSessionManager {
         if (sessionRegistry.getActiveSessionName() !== entry.name) {
             nextActive = await sessionRegistry.getActiveSessionValidated();
         }
+        if (!options.keepConsole) {
+            this.consoleView?.forget(entry.name);
+        }
         this.setActiveSession(nextActive);
 
-        void vscode.window.showInformationMessage(`Stopped Ark session "${entry.name}".`);
+        if (!options.quiet) {
+            void vscode.window.showInformationMessage(`Stopped Ark session "${entry.name}".`);
+        }
     }
 
     /** Where consoles pass on the kernel's front-end requests (uiRpcServer.ts). */
@@ -906,13 +1009,25 @@ export class ArkSessionManager {
 
     /** Shows the active session's console (the kernel's "focus console" command). */
     async focusActiveConsole(): Promise<void> {
+        if (this.usePanelConsole()) {
+            await this.consoleView!.reveal(true);
+            return;
+        }
         const name = sessionRegistry.getActiveSessionName();
         const terminal = vscode.window.terminals.find((t) => t.name === `Ark Console: ${name}` && t.exitStatus === undefined);
         terminal?.show(false);
     }
 
     private async openConsoleForEntry(entry: ArkSessionEntry): Promise<void> {
-        const terminal = this.getActiveTerminalOrCreate(`Ark Console: ${entry.name}`);
+        if (this.usePanelConsole()) {
+            await sessionRegistry.updateSessionAttachmentValidated(entry.name, nowIso());
+            this.setActiveSession(entry);
+            await this.consoleView!.attach(entry.name);
+            return;
+        }
+        // A console terminal of its own: the active terminal could be the user's shell,
+        // or a program running in it.
+        const terminal = vscode.window.createTerminal({ name: `Ark Console: ${entry.name}` });
         const consoleTemplate = this.getConsoleCommandTemplate();
         const sidecarPath = util.resolveSidecarPath();
         let command = renderTemplate(consoleTemplate, { sidecarPath, connectionFile: entry.connectionFilePath });

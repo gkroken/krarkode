@@ -20,6 +20,7 @@ import { ConfigurationWatcher } from './configurationWatcher';
 import { invalidateRBinaryCache } from './rBinaryResolver';
 import { UiRpcServer } from './ark/uiRpcServer';
 import { VscodeUiHost } from './ark/vscodeUiHost';
+import { ConsoleView } from './console/consoleView';
 
 let sessionManager: ArkSessionManager | undefined;
 let languageService: ArkLanguageService | undefined;
@@ -152,6 +153,18 @@ export function activate(context: vscode.ExtensionContext): void {
 
     codeExecutor = new CodeExecutor(() => languageService?.getClient());
     codeExecutor.registerCommands(context);
+
+    // The Console panel tab (src/console): one view for all sessions.
+    const consoleView = new ConsoleView(context, sessionManager.consoleHost());
+    context.subscriptions.push(
+        vscode.window.registerWebviewViewProvider(ConsoleView.viewType, consoleView, {
+            webviewOptions: { retainContextWhenHidden: true },
+        }),
+        consoleView,
+    );
+    sessionManager.setConsoleView(consoleView);
+    const manager = sessionManager;
+    codeExecutor.setConsoleRunner((entry, text) => manager.runInConsole(entry, text));
 
     // The kernel's front-end requests (rstudioapi calls that wait for an answer), which
     // consoles pass on over a socket: without an answer R would wait forever.

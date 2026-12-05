@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { defaultSessionName, mentionOtherSavedWorkspaces } from '../atelier';
 import type { LanguageClient } from 'vscode-languageclient/node';
 import * as util from '../util';
 import * as sessionRegistry from './sessionRegistry';
@@ -125,6 +126,13 @@ export class CodeExecutor implements vscode.Disposable {
 
     constructor(getClient?: () => LanguageClient | undefined) {
         this.getClient = getClient ?? (() => undefined);
+    }
+
+    private runInConsole?: (entry: ArkSessionEntry, text: string) => Promise<vscode.Terminal | undefined | 'done'>;
+
+    /** Where code runs: the session manager's console (panel, or the session's terminal). */
+    setConsoleRunner(run: (entry: ArkSessionEntry, text: string) => Promise<vscode.Terminal | undefined | 'done'>): void {
+        this.runInConsole = run;
     }
 
     dispose(): void {
@@ -321,7 +329,12 @@ export class CodeExecutor implements vscode.Disposable {
             return;
         }
 
-        const terminal = this.getActiveTerminal();
+        const target = this.runInConsole ? await this.runInConsole(entry, text) : this.getActiveTerminal();
+        if (target === 'done') {
+            await sessionRegistry.updateSessionAttachmentValidated(entry.name, new Date().toISOString());
+            return;
+        }
+        const terminal = target;
         if (!terminal) {
             void vscode.window.showWarningMessage('No active terminal found. Please open a Jupyter console first.');
             return;
@@ -360,17 +373,15 @@ export class CodeExecutor implements vscode.Disposable {
      * Pick a session for code execution.
      */
     private async pickSessionForExecution(): Promise<ArkSessionEntry | undefined> {
-        const registry = await sessionRegistry.loadRegistryValidated();
+        let registry = await sessionRegistry.loadRegistryValidated();
         if (registry.length === 0) {
-            const choice = await vscode.window.showInformationMessage(
-                'No Ark sessions found. Create one now?',
-                'Create',
-                'Cancel',
-            );
-            if (choice === 'Create') {
-                await vscode.commands.executeCommand('krarkode.createArkSession');
+            // No session: start one, as Positron does, then run the code in it.
+            await vscode.commands.executeCommand('krarkode.createArkSession', defaultSessionName());
+            mentionOtherSavedWorkspaces();
+            registry = await sessionRegistry.loadRegistryValidated();
+            if (registry.length === 0) {
+                return undefined;
             }
-            return undefined;
         }
 
         const activeName = sessionRegistry.getActiveSessionName();

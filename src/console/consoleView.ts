@@ -1,0 +1,350 @@
+// The Console view: a panel tab next to the Terminal, like Positron's console. Each
+// Ark session gets a sidecar in repl mode (replClient.ts) and a transcript
+// (consoleSession.ts); the webview (src/html/console) shows the active one.
+
+import * as vscode from 'vscode';
+import type { FromView, ToView, TranscriptItem, TranscriptOp } from '../html/console/protocol';
+import { defaultSessionName } from '../atelier';
+import { getNonce } from '../util';
+import { ConsoleSession } from './consoleSession';
+import { ReplClient, spawnRepl } from './replClient';
+
+/** What the Console needs from the session manager. */
+export interface ConsoleHost {
+    /** Live session names. */
+    sessionNames(): Promise<string[]>;
+    connectionFile(name: string): Promise<string | undefined>;
+    sidecarPath(): string;
+    uiRpcSocket(): Promise<string | undefined>;
+    sidecarEnv(): NodeJS.ProcessEnv;
+    /** Makes `name` the active session (status bar, variables, where code runs). */
+    activate(name: string): Promise<void>;
+    newSession(): Promise<void>;
+    restart(name: string): Promise<void>;
+    stop(name: string): Promise<void>;
+    log(message: string): void;
+}
+
+const TRANSCRIPT_KEY = 'krarkode.console.transcript.';
+const SAVE_DELAY_MS = 1000;
+
+export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposable {
+    public static readonly viewType = 'krarkodeConsole';
+    private view: vscode.WebviewView | undefined;
+    private viewReady = false;
+    private readonly sessions = new Map<string, ConsoleSession>();
+    private active: string | undefined;
+    private names: string[] = [];
+    private readonly saveTimers = new Map<string, NodeJS.Timeout>();
+    private readonly clients = new Map<string, ReplClient>();
+    private readonly connecting = new Map<string, Promise<void>>();
+    private readonly disposables: vscode.Disposable[] = [];
+
+    constructor(
+        private readonly context: vscode.ExtensionContext,
+        private readonly host: ConsoleHost,
+    ) {}
+
+    resolveWebviewView(webviewView: vscode.WebviewView): void {
+        this.view = webviewView;
+        this.viewReady = false;
+        webviewView.webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri] };
+        webviewView.webview.html = this.html(webviewView.webview);
+        this.disposables.push(
+            webviewView.webview.onDidReceiveMessage((message: FromView) => void this.handle(message)),
+            webviewView.onDidDispose(() => {
+                this.view = undefined;
+                this.viewReady = false;
+            }),
+        );
+    }
+
+    /** Shows the console for `name`, starting its console process if needed. */
+    async attach(name: string, options: { reveal?: boolean; focus?: boolean } = {}): Promise<void> {
+        const session = this.session(name);
+        if (!session.isConnected) {
+            // One connect at a time per session: attach can be called twice at once
+            // (follow() from the session manager, and opening the console).
+            let connecting = this.connecting.get(name);
+            if (!connecting) {
+                connecting = this.connect(session).finally(() => this.connecting.delete(name));
+                this.connecting.set(name, connecting);
+            }
+            await connecting;
+        }
+        this.active = name;
+        await this.refreshNames();
+        this.sendTranscript();
+        this.sendState();
+        if (options.reveal !== false) {
+            await this.reveal(options.focus ?? true);
+        }
+    }
+
+    /** Shows the Console tab (the kernel's "focus console" request). */
+    async reveal(focus = true): Promise<void> {
+        await vscode.commands.executeCommand(`${ConsoleView.viewType}.focus`, { preserveFocus: !focus });
+        if (focus) {
+            this.post({ type: 'focusInput' });
+        }
+    }
+
+    /** Runs code in `name`'s console, echoing it as input. */
+    async execute(name: string, code: string): Promise<void> {
+        if (this.active !== name || !this.session(name).isConnected) {
+            await this.attach(name, { reveal: true, focus: false });
+        } else if (!this.view?.visible) {
+            await this.reveal(false);
+        }
+        this.session(name).execute(code);
+    }
+
+    /** The session is gone (stopped, or its kernel died): forget its console. */
+    forget(name: string): void {
+        const session = this.sessions.get(name);
+        this.clients.delete(name);
+        session?.detach();
+        this.sessions.delete(name);
+        void this.context.workspaceState.update(TRANSCRIPT_KEY + name, undefined);
+        if (this.active === name) {
+            this.active = undefined;
+        }
+        void this.refreshNames().then(() => {
+            this.sendTranscript();
+            this.sendState();
+        });
+    }
+
+    /** The active session changed elsewhere (status bar, editor): follow it if open. */
+    async follow(name: string | undefined): Promise<void> {
+        if (!name || name === this.active) {
+            return;
+        }
+        if (this.sessions.has(name)) {
+            await this.attach(name, { reveal: false });
+        }
+    }
+
+    hasConsole(name: string): boolean {
+        return this.sessions.get(name)?.isConnected ?? false;
+    }
+
+    private session(name: string): ConsoleSession {
+        let session = this.sessions.get(name);
+        if (!session) {
+            const saved = this.context.workspaceState.get<TranscriptItem[]>(TRANSCRIPT_KEY + name) ?? [];
+            const restored = saved.map((item) =>
+                item.kind === 'prompt' && item.state === 'open' ? { ...item, state: 'cancelled' as const } : item,
+            );
+            session = new ConsoleSession(name, restored, {
+                ops: (ops) => this.onOps(name, ops),
+                reset: () => {
+                    this.scheduleSave(name);
+                    if (this.active === name) {
+                        this.sendTranscript();
+                    }
+                },
+                state: () => {
+                    if (this.active === name) {
+                        this.sendState();
+                    }
+                },
+            });
+            this.sessions.set(name, session);
+        }
+        return session;
+    }
+
+    private async connect(session: ConsoleSession): Promise<void> {
+        const connectionFile = await this.host.connectionFile(session.name);
+        if (!connectionFile) {
+            session.info(`No connection file for session "${session.name}".`, 'error');
+            return;
+        }
+        const name = session.name;
+        const proc = spawnRepl(
+            this.host.sidecarPath(),
+            connectionFile,
+            await this.host.uiRpcSocket(),
+            this.host.sidecarEnv(),
+            (line) => this.host.log(`console[${name}] ${line}`),
+        );
+        const client: ReplClient = new ReplClient(
+            proc,
+            (event) => {
+                // Only the session's current console process: not one a restart replaced.
+                if (this.sessions.get(name) === session && this.clients.get(name) === client) {
+                    session.handleEvent(event);
+                }
+            },
+            (message) => this.host.log(message),
+        );
+        this.clients.set(name, client);
+        session.attach(client);
+    }
+
+    /** A restart is stopping the session's kernel: let its console go quietly. */
+    restarting(name: string): void {
+        const session = this.sessions.get(name);
+        if (!session) {
+            return;
+        }
+        this.clients.delete(name);
+        session.detach();
+        session.info('Restarting R…', 'muted');
+    }
+
+    private onOps(name: string, ops: TranscriptOp[]): void {
+        this.scheduleSave(name);
+        if (this.active === name) {
+            this.post({ type: 'ops', session: name, ops });
+        }
+    }
+
+    private scheduleSave(name: string): void {
+        if (this.saveTimers.has(name)) {
+            return;
+        }
+        this.saveTimers.set(
+            name,
+            setTimeout(() => {
+                this.saveTimers.delete(name);
+                const session = this.sessions.get(name);
+                if (session) {
+                    void this.context.workspaceState.update(TRANSCRIPT_KEY + name, session.items);
+                }
+            }, SAVE_DELAY_MS),
+        );
+    }
+
+    private async refreshNames(): Promise<void> {
+        try {
+            this.names = await this.host.sessionNames();
+        } catch {
+            // keep the last list
+        }
+    }
+
+    private async handle(message: FromView): Promise<void> {
+        const session = this.active ? this.sessions.get(this.active) : undefined;
+        switch (message.type) {
+            case 'ready':
+                this.viewReady = true;
+                await this.refreshNames();
+                this.sendTranscript();
+                this.sendState();
+                break;
+            case 'execute':
+                if (!session) {
+                    // No session yet: start one, then run (krarkode.createArkSession attaches it).
+                    await vscode.commands.executeCommand('krarkode.createArkSession', defaultSessionName());
+                    if (this.active) {
+                        this.sessions.get(this.active)?.execute(message.code);
+                    }
+                    break;
+                }
+                if (!session.isConnected) {
+                    await this.refreshNames();
+                    if (this.names.includes(session.name)) {
+                        await this.attach(session.name, { reveal: false });
+                    } else {
+                        // Its R is gone (q(), a crash): start it again, keeping the transcript.
+                        await this.host.restart(session.name);
+                    }
+                }
+                session.execute(message.code);
+                break;
+            case 'inputReply':
+                session?.inputReply(message.value);
+                break;
+            case 'interrupt':
+                session?.interrupt();
+                break;
+            case 'complete': {
+                const client = this.active ? this.clients.get(this.active) : undefined;
+                const items = client && !client.isClosed ? await client.complete(message.code, message.cursor) : [];
+                this.post({ type: 'completions', id: message.id, items });
+                break;
+            }
+            case 'selectSession':
+                await this.host.activate(message.name);
+                await this.attach(message.name);
+                break;
+            case 'newSession':
+                await this.host.newSession();
+                break;
+            case 'restart':
+                if (session) {
+                    await this.host.restart(session.name);
+                }
+                break;
+            case 'stop':
+                if (session) {
+                    await this.host.stop(session.name);
+                }
+                break;
+            case 'clear':
+                session?.clear();
+                break;
+        }
+    }
+
+    private sendTranscript(): void {
+        const session = this.active ? this.sessions.get(this.active) : undefined;
+        this.post({ type: 'transcript', session: this.active ?? '', items: session?.items ?? [] });
+    }
+
+    private sendState(): void {
+        const session = this.active ? this.sessions.get(this.active) : undefined;
+        const sessions = [...new Set([...this.names, ...(this.active ? [this.active] : [])])].sort();
+        this.post({
+            type: 'state',
+            sessions,
+            active: this.active,
+            status: session?.status,
+            version: session?.version,
+            queued: session?.queued ?? 0,
+        });
+    }
+
+    private post(message: ToView): void {
+        if (this.view && this.viewReady) {
+            void this.view.webview.postMessage(message);
+        }
+    }
+
+    dispose(): void {
+        for (const timer of this.saveTimers.values()) {
+            clearTimeout(timer);
+        }
+        for (const [name, session] of this.sessions) {
+            void this.context.workspaceState.update(TRANSCRIPT_KEY + name, session.items);
+            session.detach();
+        }
+        this.sessions.clear();
+        for (const d of this.disposables) {
+            d.dispose();
+        }
+    }
+
+    private html(webview: vscode.Webview): string {
+        const base = vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'html', 'console');
+        const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(base, 'console.js'));
+        const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(base, 'console.css'));
+        const nonce = getNonce();
+        return `<!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="UTF-8">
+                <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource} data:; script-src 'nonce-${nonce}';">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <link href="${styleUri}" rel="stylesheet">
+                <title>Console</title>
+            </head>
+            <body>
+                <div id="svelte-root"></div>
+                <script nonce="${nonce}" src="${scriptUri}"></script>
+            </body>
+            </html>`;
+    }
+}
