@@ -468,9 +468,35 @@ class _AfterImport:
 VEGA_LITE = "application/vnd.vegalite."
 VEGA = "application/vnd.vega."
 _SCRIPT = re.compile(r"<script\b", re.IGNORECASE)
-_EXTERNAL_SCRIPT = re.compile(r"<script\b[^>]*\bsrc\s*=\s*[\"']?(https?:)?//", re.IGNORECASE)
-# Script code that loads more from the web (Altair's HTML injects Vega from a CDN).
-_SCRIPT_BODY = re.compile(r"<script\b[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL)
+_WEB_SRC = re.compile(r"\bsrc\s*=\s*[\"']?(https?:)?//", re.IGNORECASE)
+
+
+def _scripts(html):
+    """Each script tag's (attributes, code), in one pass over the HTML.
+
+    Plain finds, not one regex over whole tags: those backtracked for ~50 s on a few
+    hundred KB of malformed HTML (an unclosed "<script src=x" run, or "<script>" with
+    no end tag), and this runs on every display (krarkode-1198ad6-N1). A script with no
+    end tag runs to the end of the page, as in a browser.
+    """
+    low = html.lower()
+    at = 0
+    while True:
+        start = low.find("<script", at)
+        if start < 0:
+            return
+        end = low.find(">", start)
+        if end < 0:
+            yield html[start + 7:], ""
+            return
+        close = low.find("</script", end)
+        if close < 0:
+            yield html[start + 7:end], html[end + 1:]
+            return
+        yield html[start + 7:end], html[end + 1:close]
+        at = close + 8
+# Python's default repr ("<IPython.core.display.HTML object>"): not worth printing.
+_DEFAULT_REPR = re.compile(r"^<[\w.]+ object( at 0x[0-9a-fA-F]+)?>$")
 _WEB_URL = re.compile(r"(https?:)?//[a-z0-9.-]+\.[a-z]{2,}/", re.IGNORECASE)
 
 
@@ -510,36 +536,50 @@ def interactive_html(data):
     the web (folium) would be blocked by the Viewer's policy, so it stays too.
     """
     html = data.get("text/html")
-    if not isinstance(html, str) or not _SCRIPT.search(html) or _EXTERNAL_SCRIPT.search(html):
+    if not isinstance(html, str) or not _SCRIPT.search(html):
         return None
-    if any(_WEB_URL.search(body) for body in _SCRIPT_BODY.findall(html)):
-        return None
+    for attrs, code in _scripts(html):
+        if _WEB_SRC.search(attrs) or _WEB_URL.search(code):
+            return None
     return html if html.lstrip().lower().startswith(("<!doctype", "<html")) else _page(html, "Output")
 
 
 def route_to_viewer(ui, data):
-    """Shows a display's interactive output in the Viewer; True if it did."""
+    """Shows a display's interactive output in the Viewer: "chart" or "html" if it did
+    (a Vega-Lite chart, or other HTML with scripts), else None."""
     if not ui.comms or not isinstance(data, dict):
-        return False
+        return None
     html = vega_html(data)
-    title = "Altair"
-    if html is None:
-        html = interactive_html(data)
-        title = "Output"
-    return html is not None and ui.show_html(html, title)
+    if html is not None:
+        return "chart" if ui.show_html(html, "Altair") else None
+    html = interactive_html(data)
+    if html is not None and ui.show_html(html, "Output"):
+        return "html"
+    return None
+
+
+def console_text(kind, data):
+    """What stays in the Console once output went to the Viewer: nothing for a chart (as
+    for plots); for other HTML its own text repr, unless that is Python's default one
+    (krarkode-1198ad6-N2)."""
+    text = data.get("text/plain")
+    if kind == "html" and isinstance(text, str) and not _DEFAULT_REPR.match(text.strip()):
+        return {"text/plain": text}
+    return {}
 
 
 def use_viewer_for_displays(shell, ui):
-    """display(x) and a cell's value: interactive output goes to the Viewer, and nothing
-    is printed for it in the Console (as for plots)."""
+    """display(x) and a cell's value: interactive output goes to the Viewer, and only
+    its text (console_text) stays in the Console."""
     formatter = shell.display_formatter
     original = formatter.format
 
     def format(obj, include=None, exclude=None):
         data, metadata = original(obj, include=include, exclude=exclude)
         try:
-            if route_to_viewer(ui, data):
-                return {}, {}
+            kind = route_to_viewer(ui, data)
+            if kind:
+                return console_text(kind, data), {}
         except Exception as err:
             print(f"krarkode: couldn't show this in the Viewer: {err}", file=sys.stderr)
         return data, metadata

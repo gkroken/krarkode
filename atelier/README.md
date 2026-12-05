@@ -69,7 +69,8 @@ pull requests. The rest is Atelier's own.
   the Viewer (the same module renders them to a standalone HTML file, plotly.js
   inlined, and sends Ark's `show_html_file` on the `positron.ui` comm), and so do
   Bokeh plots (BokehJS inlined), Altair charts (Vega bundled by `vl-convert-python`,
-  if installed) and other display output whose scripts are all inline. HTML that loads
+  if installed) and other display output whose scripts are all inline (the Console keeps
+  such output's own text repr, if it has one besides Python's default). HTML that loads
   scripts from the web (folium) stays as text: the Viewer allows only inline and local
   scripts (and eval, which Vega needs). `krarkode.runPythonSelection` takes an optional
   code string, as `krarkode.runSelection` does (Atelier sends Quarto's Python cells

@@ -149,6 +149,24 @@ class Routing(unittest.TestCase):
     def test_without_a_viewer_nothing_is_routed(self):
         self.assertFalse(k.route_to_viewer(k.Ui(), {"text/html": "<script>x()</script>"}))
 
+    def test_malformed_html_is_checked_quickly(self):
+        # An unclosed "<script src=" run used to backtrack for ~48 s (krarkode-1198ad6-N1).
+        start = time.perf_counter()
+        k.interactive_html({"text/html": "<script src=x " * 20000})
+        k.interactive_html({"text/html": "<script " * 40000})
+        k.interactive_html({"text/html": "<script>" * 40000})
+        k.interactive_html({"text/html": "<script>//a" * 40000})
+        self.assertIsNone(k.interactive_html({"text/html": "<script src=x " * 20000 + "<script src=https://cdn.example/x.js>"}))
+        self.assertLess(time.perf_counter() - start, 2.0)
+
+    def test_what_stays_in_the_console(self):
+        # A chart: nothing. Other HTML: its own text, but not Python's default repr.
+        self.assertEqual(k.console_text("chart", {"text/plain": "alt.Chart(...)"}), {})
+        self.assertEqual(k.console_text("html", {"text/plain": "Map(3 layers)"}), {"text/plain": "Map(3 layers)"})
+        self.assertEqual(k.console_text("html", {"text/plain": "<IPython.core.display.HTML object>"}), {})
+        self.assertEqual(k.console_text("html", {"text/plain": "<foo.Bar object at 0x7f00aa>"}), {})
+        self.assertEqual(k.console_text("html", {}), {})
+
 
 if __name__ == "__main__":
     unittest.main()
