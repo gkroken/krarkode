@@ -14,7 +14,7 @@ export async function run(): Promise<void> {
     mocha.addFile(path.join(testsRoot, 'helpService.test.js'));
     mocha.addFile(path.join(testsRoot, 'variablesService.test.js'));
 
-    const extension = vscode.extensions.getExtension('tttpob.krarkode');
+    const extension = vscode.extensions.getExtension('gkroken.krarkode-atelier');
     if (!extension) {
         throw new Error('Krarkode extension not found in extension host');
     }

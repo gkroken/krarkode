@@ -1,21 +1,21 @@
 {
-  "name": "krarkode",
-  "displayName": "krarkode",
-  "description": "Ark-focused VS Code extension",
-  "version": "0.1.2",
+  "name": "krarkode-atelier",
+  "displayName": "krarkode (Atelier fork)",
+  "description": "Ark-focused VS Code extension (Atelier's fork of TTTPOB/krarkode)",
+  "version": "0.2.0",
   "license": "MIT",
   "author": "TTTPOB",
-  "publisher": "tttpob",
+  "publisher": "gkroken",
   "icon": "resources/krarkode-icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/TTTPOB/krarkode"
+    "url": "https://github.com/gkroken/krarkode"
   },
   "bugs": {
-    "url": "https://github.com/TTTPOB/krarkode/issues"
+    "url": "https://github.com/gkroken/krarkode/issues"
   },
-  "homepage": "https://github.com/TTTPOB/krarkode",
-  "changelog": "https://github.com/TTTPOB/krarkode/releases",
+  "homepage": "https://github.com/gkroken/krarkode",
+  "changelog": "https://github.com/gkroken/krarkode/releases",
   "packageManager": "pnpm@11.24.0",
   "keywords": [
     "R",

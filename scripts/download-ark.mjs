@@ -53,8 +53,9 @@ function main() {
     mkdirSync(tmpDir, { recursive: true });
 
     try {
+        // The release is public: plain HTTPS works without the gh CLI or a token.
         execSync(
-            `gh release download ${ARK_VERSION} --repo ${REPO} --pattern "${assetName}" --dir "${tmpDir}"`,
+            `curl -fsSL --retry 3 -o "${path.join(tmpDir, assetName)}" "https://github.com/${REPO}/releases/download/${ARK_VERSION}/${assetName}"`,
             { stdio: 'inherit' },
         );
 

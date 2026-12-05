@@ -155,3 +155,6 @@ vite.config.ts.timestamp-*
 .dolt/
 *.db
 .beads-credential-key
+.logs/
+.pnpm-store/
+*.vsix

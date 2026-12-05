@@ -1,5 +1,8 @@
 name: release
 
+# Atelier fork: builds the linux-x64 .vsix (what Atelier's VS Code image installs) and
+# attaches it to a GitHub release; nothing is published to a marketplace.
+
 on:
   push:
     tags:
@@ -35,12 +38,6 @@ jobs:
         include:
           - os: ubuntu-latest
             target: linux-x64
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-          - os: macos-latest
-            target: darwin-x64
-          - os: macos-latest
-            target: darwin-arm64
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -64,44 +61,18 @@ jobs:
           name: krarkode-${{ matrix.target }}.vsix
           path: krarkode-${{ matrix.target }}.vsix
 
-  publish:
+  release:
     runs-on: ubuntu-latest
     needs: [package]
     permissions:
       contents: write
-      id-token: write
-    environment: vscode-marketplace
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-
-      - name: Login to Azure
-        uses: azure/login@v3
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          allow-no-subscriptions: true
-
       - uses: actions/download-artifact@v4
         with:
           path: vsix-artifacts
-
-      - name: Publish to VS Code Marketplace
-        run: |
-          for f in vsix-artifacts/krarkode-*/*.vsix; do
-            pnpm exec vsce publish --azure-credential --packagePath "$f"
-          done
-
       - name: Create GitHub Release
         run: |
-          gh release create "${{ github.ref_name }}" \
+          gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" \
             --generate-notes \
             vsix-artifacts/krarkode-*/*.vsix
         env:
