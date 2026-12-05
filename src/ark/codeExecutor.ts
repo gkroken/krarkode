@@ -398,7 +398,7 @@ export class CodeExecutor implements vscode.Disposable {
 
         const selected = await vscode.window.showQuickPick(
             registry.map((entry) => ({
-                label: entry.name,
+                label: sessionRegistry.displayName(entry), name: entry.name,
                 description: entry.tmuxSessionName ?? entry.mode,
             })),
             { placeHolder: 'Select Ark session to run code' },
@@ -406,6 +406,6 @@ export class CodeExecutor implements vscode.Disposable {
         if (!selected) {
             return undefined;
         }
-        return registry.find((entry) => entry.name === selected.label);
+        return registry.find((entry) => entry.name === selected.name);
     }
 }

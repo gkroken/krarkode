@@ -31,7 +31,8 @@ export interface CompletionItem {
 export type ToView =
     | {
           type: 'state';
-          sessions: string[];
+          /** id: the session's name (folder, kernel); label: what it is called. */
+          sessions: Array<{ id: string; label: string }>;
           active: string | undefined;
           status: SessionStatus | undefined;
           /** e.g. "R 4.5.3" */
@@ -56,4 +57,5 @@ export type FromView =
     | { type: 'newSession' }
     | { type: 'restart' }
     | { type: 'stop' }
+    | { type: 'rename' }
     | { type: 'clear' };

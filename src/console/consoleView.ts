@@ -11,8 +11,9 @@ import { ReplClient, spawnRepl } from './replClient';
 
 /** What the Console needs from the session manager. */
 export interface ConsoleHost {
-    /** Live session names. */
-    sessionNames(): Promise<string[]>;
+    /** Live sessions: their names (ids) and what they are called. */
+    sessions(): Promise<Array<{ id: string; label: string }>>;
+    rename(name: string): Promise<void>;
     connectionFile(name: string): Promise<string | undefined>;
     sidecarPath(): string;
     uiRpcSocket(): Promise<string | undefined>;
@@ -35,6 +36,7 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
     private readonly sessions = new Map<string, ConsoleSession>();
     private active: string | undefined;
     private names: string[] = [];
+    private labels = new Map<string, string>();
     private readonly saveTimers = new Map<string, NodeJS.Timeout>();
     private readonly clients = new Map<string, ReplClient>();
     private readonly connecting = new Map<string, Promise<void>>();
@@ -133,6 +135,12 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
         }
     }
 
+    /** Session names or labels changed: resend the picker. */
+    async refresh(): Promise<void> {
+        await this.refreshNames();
+        this.sendState();
+    }
+
     hasConsole(name: string): boolean {
         return this.sessions.get(name)?.isConnected ?? false;
     }
@@ -227,7 +235,9 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
 
     private async refreshNames(): Promise<void> {
         try {
-            this.names = await this.host.sessionNames();
+            const sessions = await this.host.sessions();
+            this.names = sessions.map((s) => s.id);
+            this.labels = new Map(sessions.map((s) => [s.id, s.label]));
         } catch {
             // keep the last list
         }
@@ -294,6 +304,11 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
             case 'clear':
                 session?.clear();
                 break;
+            case 'rename':
+                if (session) {
+                    await this.host.rename(session.name);
+                }
+                break;
         }
     }
 
@@ -304,7 +319,9 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
 
     private sendState(): void {
         const session = this.active ? this.sessions.get(this.active) : undefined;
-        const sessions = [...new Set([...this.names, ...(this.active ? [this.active] : [])])].sort();
+        const sessions = [...new Set([...this.names, ...(this.active ? [this.active] : [])])]
+            .map((id) => ({ id, label: this.labels.get(id) ?? id }))
+            .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
         this.post({
             type: 'state',
             sessions,

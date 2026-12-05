@@ -39,7 +39,7 @@ export function mentionOtherSavedWorkspaces(env: NodeJS.ProcessEnv = process.env
     const others = savedWorkspaces(env).slice(1);
     if (others.length > 0) {
         void vscode.window.showInformationMessage(
-            `Also saved when this session was suspended: ${others.join(', ')}. To get one back, run "Krarkode: Create Ark Session" with that name.`,
+            `Also saved when this session was suspended: ${others.join(', ')}. To get one back, run "Krarkode: Create Ark Session With Name…" and give that name.`,
         );
     }
 }

@@ -54,6 +54,8 @@ import {
     saveRegistry,
     upsertSession,
     loadRegistryValidated,
+    nextDefaultName,
+    displayName,
 } from '../sessionRegistry';
 
 // --- Helpers ---
@@ -225,5 +227,20 @@ describe('loadRegistryValidated', () => {
 
         expect(result).toEqual([]);
         expect(mockListTmuxWindows).not.toHaveBeenCalled();
+    });
+});
+
+describe('session names and labels', () => {
+    test('nextDefaultName: R, then R-2, R-3, filling gaps', () => {
+        expect(nextDefaultName([])).toBe('R');
+        expect(nextDefaultName(['R'])).toBe('R-2');
+        expect(nextDefaultName(['R', 'R-2', 'analysis'])).toBe('R-3');
+        expect(nextDefaultName(['R', 'R-3'])).toBe('R-2');
+    });
+
+    test('displayName: the label, else the name', () => {
+        expect(displayName({ name: 'R-2', label: 'Model fitting' })).toBe('Model fitting');
+        expect(displayName({ name: 'R-2', label: '  ' })).toBe('R-2');
+        expect(displayName({ name: 'R-2' })).toBe('R-2');
     });
 });

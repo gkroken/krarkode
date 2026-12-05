@@ -15,7 +15,7 @@
     const saved = (vscode.getState() ?? {}) as { drafts?: Record<string, string> };
     const drafts: Record<string, string> = saved.drafts ?? {};
 
-    let sessions = $state<string[]>([]);
+    let sessions = $state<Array<{ id: string; label: string }>>([]);
     let active = $state<string | undefined>(undefined);
     let status = $state<SessionStatus | undefined>(undefined);
     let version = $state<string | undefined>(undefined);
@@ -182,8 +182,17 @@
                     onchange={(e) => post({ type: 'selectSession', name: (e.currentTarget as HTMLSelectElement).value })}
                 >
                     {#if !active}<option value="" disabled>Select a session</option>{/if}
-                    {#each sessions as name (name)}<option value={name}>{name}</option>{/each}
+                    {#each sessions as session (session.id)}<option value={session.id}>{session.label}</option>{/each}
                 </select>
+                <button
+                    class="rename"
+                    title="Rename this session"
+                    aria-label="Rename this session"
+                    disabled={!active}
+                    onclick={() => post({ type: 'rename' })}
+                >
+                    <span class="codicon codicon-edit"></span>
+                </button>
             {:else}
                 <span class="muted">No R session</span>
             {/if}
@@ -352,7 +361,8 @@
         display: flex;
         gap: 2px;
     }
-    .actions button {
+    .actions button,
+    .rename {
         display: flex;
         align-items: center;
         justify-content: center;
@@ -365,10 +375,12 @@
         color: var(--vscode-icon-foreground);
         cursor: pointer;
     }
-    .actions button:hover:not(:disabled) {
+    .actions button:hover:not(:disabled),
+    .rename:hover:not(:disabled) {
         background: var(--vscode-toolbar-hoverBackground);
     }
-    .actions button:disabled {
+    .actions button:disabled,
+    .rename:disabled {
         opacity: 0.4;
         cursor: default;
     }

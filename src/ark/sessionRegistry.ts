@@ -15,6 +15,8 @@ export interface ArkSessionEntry {
     tmuxWindowName?: string;
     pid?: number;
     rBinaryPath?: string;
+    /** The name shown (renamed by the user); `name` stays the session's id. */
+    label?: string;
     createdAt: string;
     lastAttachedAt?: string;
 }
@@ -234,4 +236,43 @@ export async function updateSessionAttachmentValidated(name: string, time: strin
         registry[idx].lastAttachedAt = time;
         saveRegistry(registry);
     }
+}
+
+/** What a session is called in the UI: its label, or its name. */
+export function displayName(entry: Pick<ArkSessionEntry, 'name' | 'label'>): string {
+    return entry.label?.trim() || entry.name;
+}
+
+/**
+ * A name for a new session nobody named: "R", then "R-2", "R-3", ... (names are ids:
+ * the session folder, its tmux window, and in Atelier its saved workspace).
+ */
+export function nextDefaultName(taken: Iterable<string>, base = 'R'): string {
+    const used = new Set(taken);
+    if (!used.has(base)) {
+        return base;
+    }
+    for (let i = 2; ; i++) {
+        const candidate = `${base}-${i}`;
+        if (!used.has(candidate)) {
+            return candidate;
+        }
+    }
+}
+
+/** Renames what the session is called in the UI; undefined or blank goes back to its name. */
+export async function setSessionLabelValidated(name: string, label: string | undefined): Promise<ArkSessionEntry | undefined> {
+    const registry = await loadRegistryValidated();
+    const entry = registry.find((item) => item.name === name);
+    if (!entry) {
+        return undefined;
+    }
+    const trimmed = label?.trim();
+    if (trimmed && trimmed !== name) {
+        entry.label = trimmed;
+    } else {
+        delete entry.label;
+    }
+    saveRegistry(registry);
+    return entry;
 }

@@ -40,3 +40,7 @@ pull requests. The rest is Atelier's own.
   set to an editor column bring back editor tabs; `krarkode.session.showSideBar` = false
   leaves the side bar closed.
 - Ark logs to `ark.log` in the session's folder, not into R's console output.
+- **Sessions need no name**: a new one is "R", "R-2", ...; Rename (the pencil in the
+  Console, or "Krarkode: Rename Ark Session…") changes what it is called, not its id
+  (its folder, and in Atelier its saved workspace). "Create Ark Session With Name…"
+  still picks the id.

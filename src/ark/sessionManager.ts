@@ -66,6 +66,8 @@ export class ArkSessionManager {
     private activeEntryName: string | undefined;
     /** Each session's R, for a restart after the session is gone from the registry. */
     private readonly rBinaryOf = new Map<string, string | undefined>();
+    /** Each session's label, for a restart after the session is gone from the registry. */
+    private readonly labelOf = new Map<string, string | undefined>();
 
     constructor() {
         this.statusBarItem.command = 'krarkode.showArkSessionMenu';
@@ -91,6 +93,20 @@ export class ArkSessionManager {
                     this.setActiveSession(entry);
                 }
             }),
+            vscode.commands.registerCommand('krarkode.createNamedArkSession', async () => {
+                const name = await vscode.window.showInputBox({
+                    prompt: 'Name for the new Ark session (in Atelier, the name of a saved workspace brings it back)',
+                    placeHolder: 'analysis',
+                    ignoreFocusOut: true,
+                    validateInput: (value) => (value.trim() === '' ? 'A name is needed.' : undefined),
+                });
+                if (name) {
+                    await this.createSession(name);
+                }
+            }),
+            vscode.commands.registerCommand('krarkode.renameArkSession', (name?: unknown) =>
+                this.renameSession(typeof name === 'string' ? name : undefined),
+            ),
             vscode.commands.registerCommand('krarkode.attachArkSession', () => this.attachSession()),
             vscode.commands.registerCommand('krarkode.openArkConsole', () => this.openConsole()),
             vscode.commands.registerCommand('krarkode.stopArkSession', () => this.stopSession()),
@@ -111,7 +127,7 @@ export class ArkSessionManager {
             return;
         }
         const selected = await vscode.window.showQuickPick(
-            registry.map((entry) => ({ label: entry.name })),
+            registry.map((entry) => ({ label: sessionRegistry.displayName(entry), name: entry.name })),
             {
                 placeHolder: 'Select an Ark session',
             },
@@ -120,7 +136,7 @@ export class ArkSessionManager {
             return;
         }
 
-        const entry = registry.find((item) => item.name === selected.label);
+        const entry = registry.find((item) => item.name === selected.name);
         if (!entry) {
             return;
         }
@@ -175,7 +191,7 @@ export class ArkSessionManager {
     private updateStatusBar(entry: ArkSessionEntry | undefined): void {
         if (entry) {
             const status = this.formatKernelStatus();
-            this.statusBarItem.text = `${status.icon} Ark: ${entry.name} ${status.label}`;
+            this.statusBarItem.text = `${status.icon} Ark: ${sessionRegistry.displayName(entry)} ${status.label}`;
             this.statusBarItem.tooltip = this.buildStatusTooltip(entry, status);
             this.statusBarItem.backgroundColor = undefined;
         } else {
@@ -289,7 +305,7 @@ export class ArkSessionManager {
 
         if (activeSession) {
             items.push({
-                label: `$(info) ${activeSession.name}`,
+                label: `$(info) ${sessionRegistry.displayName(activeSession)}`,
                 description: `Status: ${status.label}`,
                 detail: `PID: ${pidLabel} | ${connectionFile}`,
             });
@@ -458,7 +474,9 @@ export class ArkSessionManager {
     /** What the Console view needs from here. */
     consoleHost(): ConsoleHost {
         return {
-            sessionNames: async () => (await sessionRegistry.loadRegistryValidated()).map((e) => e.name),
+            sessions: async () =>
+                (await sessionRegistry.loadRegistryValidated()).map((e) => ({ id: e.name, label: sessionRegistry.displayName(e) })),
+            rename: (name) => this.renameSession(name),
             connectionFile: async (name) =>
                 (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name)?.connectionFilePath,
             sidecarPath: () => util.resolveSidecarPath(),
@@ -517,23 +535,56 @@ export class ArkSessionManager {
     private async restartSession(name: string): Promise<void> {
         const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name);
         const rBinary = entry?.rBinaryPath ?? this.rBinaryOf.get(name);
+        const label = entry?.label ?? this.labelOf.get(name);
         this.consoleView?.restarting(name);
         if (entry) {
             await this.stopSessionEntry(entry, { keepConsole: true, quiet: true });
         }
-        await this.createSession(name, rBinary);
+        await this.createSession(name, rBinary, 'console', label);
     }
 
-    private async createSession(name?: string, rBinary?: string, focus: 'console' | 'editor' = 'console'): Promise<void> {
-        const nameInput = name ?? await vscode.window.showInputBox({
-            prompt: 'Ark session name',
-            placeHolder: 'analysis',
-            ignoreFocusOut: true,
-            validateInput: (value) => (value.trim().length === 0 ? 'Name is required.' : undefined),
-        });
-        if (!nameInput) {
+    /** Renames what a session is called (its label); its id, folder and workspace stay. */
+    async renameSession(name?: string): Promise<void> {
+        const registry = await sessionRegistry.loadRegistryValidated();
+        const entry = registry.find((e) => e.name === (name ?? this.activeEntryName));
+        if (!entry) {
+            void vscode.window.showInformationMessage('No Ark session to rename.');
             return;
         }
+        const current = sessionRegistry.displayName(entry);
+        const label = await vscode.window.showInputBox({
+            prompt: `Rename the R session "${current}"`,
+            value: current,
+            valueSelection: [0, current.length],
+            ignoreFocusOut: true,
+            validateInput: (value) => (value.trim() === '' ? 'A name is needed.' : undefined),
+        });
+        if (label === undefined) {
+            return;
+        }
+        const updated = await sessionRegistry.setSessionLabelValidated(entry.name, label);
+        if (updated) {
+            this.labelOf.set(entry.name, updated.label);
+            if (this.activeEntryName === entry.name) {
+                this.updateStatusBar(updated);
+                this.updateStatusQuickPick();
+            }
+            await this.consoleView?.refresh();
+        }
+    }
+
+    /**
+     * Starts a session. Without a name it gets the next free default ("R", "R-2", ...):
+     * nobody has to name a session, and Rename changes what it is called.
+     */
+    private async createSession(
+        name?: string,
+        rBinary?: string,
+        focus: 'console' | 'editor' = 'console',
+        label?: string,
+    ): Promise<void> {
+        const nameInput =
+            name ?? sessionRegistry.nextDefaultName((await sessionRegistry.loadRegistryValidated()).map((e) => e.name));
 
         const sessionName = normalizeSessionName(nameInput);
 
@@ -595,6 +646,7 @@ export class ArkSessionManager {
                 const tmuxWindowName = windowName;
 
                 this.rBinaryOf.set(sessionName, selectedRBinary);
+                this.labelOf.set(sessionName, label);
                 const entry: ArkSessionEntry = {
                     name: sessionName,
                     mode: 'tmux',
@@ -602,6 +654,7 @@ export class ArkSessionManager {
                     tmuxSessionName,
                     tmuxWindowName,
                     rBinaryPath: selectedRBinary,
+                    ...(label ? { label } : {}),
                     createdAt: nowIso(),
                     lastAttachedAt: nowIso(),
                 };
@@ -740,14 +793,14 @@ export class ArkSessionManager {
             return;
         }
         const selected = await vscode.window.showQuickPick(
-            registry.map((entry) => ({ label: entry.name, description: entry.tmuxSessionName ?? entry.mode })),
+            registry.map((entry) => ({ label: sessionRegistry.displayName(entry), name: entry.name, description: entry.tmuxSessionName ?? entry.mode })),
             { placeHolder: 'Select an Ark session to stop' },
         );
         if (!selected) {
             return;
         }
 
-        const entry = registry.find((item) => item.name === selected.label);
+        const entry = registry.find((item) => item.name === selected.name);
         if (!entry) {
             return;
         }
@@ -764,7 +817,7 @@ export class ArkSessionManager {
 
         const selected = await vscode.window.showQuickPick(
             registry.map((entry) => ({
-                label: entry.name,
+                label: sessionRegistry.displayName(entry), name: entry.name,
                 description: entry.tmuxSessionName ?? entry.mode,
                 detail: entry.pid ? `PID: ${entry.pid}` : 'PID: unknown',
             })),
@@ -774,7 +827,7 @@ export class ArkSessionManager {
             return;
         }
 
-        const entry = registry.find((item) => item.name === selected.label);
+        const entry = registry.find((item) => item.name === selected.name);
         if (!entry) {
             return;
         }
@@ -811,7 +864,7 @@ export class ArkSessionManager {
 
         const selected = await vscode.window.showQuickPick(
             registry.map((entry) => ({
-                label: entry.name,
+                label: sessionRegistry.displayName(entry), name: entry.name,
                 description: entry.tmuxSessionName ?? entry.mode,
                 detail: entry.connectionFilePath,
             })),
@@ -821,7 +874,7 @@ export class ArkSessionManager {
             return;
         }
 
-        const entry = registry.find((item) => item.name === selected.label);
+        const entry = registry.find((item) => item.name === selected.name);
         if (!entry) {
             return;
         }

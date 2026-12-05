@@ -399,6 +399,16 @@
         "category": "Krarkode"
       },
       {
+        "command": "krarkode.createNamedArkSession",
+        "title": "Create Ark Session With Name…",
+        "category": "Krarkode"
+      },
+      {
+        "command": "krarkode.renameArkSession",
+        "title": "Rename Ark Session…",
+        "category": "Krarkode"
+      },
+      {
         "command": "krarkode.attachArkSession",
         "title": "Use Session from Current Console",
         "category": "Krarkode"
