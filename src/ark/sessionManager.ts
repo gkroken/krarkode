@@ -70,6 +70,8 @@ export class ArkSessionManager {
     private readonly rBinaryOf = new Map<string, string | undefined>();
     /** Each session's label, for a restart after the session is gone from the registry. */
     private readonly labelOf = new Map<string, string | undefined>();
+    /** Where krarkode_ipython.py is (Variables for Python sessions). */
+    private pythonModuleDir: string | undefined;
     /** Each session's language and Python, for a restart after it left the registry. */
     private readonly kernelOf = new Map<string, { language?: sessionRegistry.SessionLanguage; pythonPath?: string }>();
 
@@ -80,6 +82,7 @@ export class ArkSessionManager {
     }
 
     registerCommands(context: vscode.ExtensionContext): void {
+        this.pythonModuleDir = path.join(context.extensionPath, 'resources', 'python');
         context.subscriptions.push(
             // A name only from code (no session yet, or a restart); the palette passes none.
             vscode.commands.registerCommand('krarkode.createArkSession', (name?: unknown) =>
@@ -716,7 +719,12 @@ export class ArkSessionManager {
                     startupFile = path.join(sessionDir, 'startup.py');
                     fs.writeFileSync(
                         startupFile,
-                        pythonStartupScript(sessionName, announceFile, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath),
+                        pythonStartupScript(
+                            sessionName,
+                            announceFile,
+                            vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+                            this.pythonModuleDir,
+                        ),
                     );
                     kernelCommand = `ARK_CONNECTION_FILE=${shellEscape(connectionFile)} ${pythonKernelCommand(pythonPath, connectionFile, startupFile)}`;
                 } else {

@@ -22,8 +22,11 @@ export function getIconForKind(kind: string, displayType?: string): string {
         case 'bytes':
             return '0x';
         case 'collection':
-            // Derive icon from the R type for vectors
-            return getIconForRType(displayType ?? '');
+            // Derive icon from the R type for vectors; other collections (Python
+            // lists, tuples, arrays) get a list's.
+            return getIconForRType(displayType ?? '') ?? '[]';
+        case 'class':
+            return '◇';
         case 'empty':
             return '∅';
         default:
@@ -34,7 +37,7 @@ export function getIconForKind(kind: string, displayType?: string): string {
 /**
  * Map R type names (from display_type) to icons.
  */
-function getIconForRType(displayType: string): string {
+function getIconForRType(displayType: string): string | undefined {
     const t = displayType.toLowerCase();
     if (t.startsWith('int') || t.startsWith('dbl') || t.startsWith('double') || t.startsWith('num') || t.startsWith('complex')) {
         return '#';
@@ -51,7 +54,7 @@ function getIconForRType(displayType: string): string {
     if (t.startsWith('factor')) {
         return 'abc';
     }
-    return '?';
+    return undefined;
 }
 
 export function buildDimensionsText(variable: Variable): string {

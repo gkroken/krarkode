@@ -64,7 +64,7 @@
       "secondarySidebar": [
         {
           "id": "krarkode-session",
-          "title": "R Session",
+          "title": "Session",
           "icon": "resources/variables-icon.svg"
         }
       ]

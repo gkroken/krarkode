@@ -34,7 +34,7 @@ pull requests. The rest is Atelier's own.
 - **Running code with no session starts one**, named "R", or in Atelier after the
   saved workspace of a suspended session (`src/atelier.ts`).
 - Ark's log level defaults to `warn`, so requests don't print lines into the console.
-- **An R Session side bar** on the right, like Positron's: Variables, Plots and Viewer
+- **A Session side bar** (first called R Session) on the right, like Positron's: Variables, Plots and Viewer
   (htmlwidgets and other HTML output), opened when a session starts. Plots and HTML
   show there without taking focus. `krarkode.plot.viewColumn` / `krarkode.html.viewColumn`
   set to an editor column bring back editor tabs; `krarkode.session.showSideBar` = false
@@ -61,4 +61,8 @@ pull requests. The rest is Atelier's own.
   selection, or the statement at the cursor (a whole `def`, `for` or `if`/`else`, open
   brackets, decorators), in the Python session, starting one if needed, and moves to
   the next statement; `krarkode.python.runInConsole: false` gives the keys back to the
-  Python extension. Not yet: Variables and Plots for Python (`atelier/PYTHON.md`).
+  Python extension. Variables shows a Python session's names (numbers, strings, lists, dicts,
+  functions, objects' attributes, numpy arrays, pandas DataFrames with their columns),
+  through `resources/python/krarkode_ipython.py`, an IPython extension of our own that
+  answers the same `positron.variables` comm as Ark. Not yet: Plots for Python
+  (`atelier/PYTHON.md`).

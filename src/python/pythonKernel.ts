@@ -106,13 +106,28 @@ export function pythonKernelCommand(python: string, connectionFile: string, star
 }
 
 /**
- * Run in the kernel when it starts: announces its PID (the session manager waits for
- * it, to interrupt and stop the kernel) and starts in the workspace folder.
+ * Run in the kernel when it starts: loads krarkode_ipython (Variables) from moduleDir,
+ * starts in the workspace folder, and announces its PID (the session manager waits for
+ * it, to interrupt and stop the kernel).
  */
-export function pythonStartupScript(sessionName: string, announceFile: string, folder: string | undefined): string {
+export function pythonStartupScript(
+    sessionName: string,
+    announceFile: string,
+    folder: string | undefined,
+    moduleDir?: string,
+): string {
     const lines = [
         'def __krarkode_start():',
-        '    import json, os, datetime',
+        '    import json, os, datetime, sys',
+        ...(moduleDir
+            ? [
+                  '    try:',
+                  `        sys.path.append(${JSON.stringify(moduleDir)})`,
+                  "        get_ipython().extension_manager.load_extension('krarkode_ipython')",
+                  '    except Exception as err:',
+                  "        print('krarkode: no Variables for this session:', err, file=sys.stderr)",
+              ]
+            : []),
         ...(folder ? [`    os.chdir(${JSON.stringify(folder)})`] : []),
         `    payload = {"sessionName": ${JSON.stringify(sessionName)}, "pid": os.getpid(),`,
         '               "connectionFilePath": os.environ.get("ARK_CONNECTION_FILE", ""),',

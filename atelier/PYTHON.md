@@ -1,6 +1,6 @@
 # Python in the Console (plan)
 
-Status: P1 and P2 done (2026-12-05). Next: P3.
+Status: P1–P3 done (2026-12-05). Next: P4.
 
 Goal: Python in VS Code works the way R now does, as in Positron. A Python session
 runs in the Console next to R sessions; Variables and Plots in the R Session side bar
