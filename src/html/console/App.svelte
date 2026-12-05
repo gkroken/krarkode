@@ -18,6 +18,7 @@
     let sessions = $state<Array<{ id: string; label: string; language: 'r' | 'python' }>>([]);
     let active = $state<string | undefined>(undefined);
     let language = $state<'r' | 'python'>('r');
+    const languageName = $derived(language === 'python' ? 'Python' : 'R');
     let status = $state<SessionStatus | undefined>(undefined);
     let version = $state<string | undefined>(undefined);
     let queued = $state(0);
@@ -206,14 +207,14 @@
                 <span class="codicon codicon-add"></span>
             </button>
             <button
-                title="Interrupt R (Ctrl+C)"
-                aria-label="Interrupt R"
+                title="Interrupt {languageName} (Ctrl+C)"
+                aria-label="Interrupt {languageName}"
                 disabled={!busy}
                 onclick={() => post({ type: 'interrupt' })}
             >
                 <span class="codicon codicon-debug-stop"></span>
             </button>
-            <button title="Restart R" aria-label="Restart R" disabled={!active} onclick={() => post({ type: 'restart' })}>
+            <button title="Restart {languageName}" aria-label="Restart {languageName}" disabled={!active} onclick={() => post({ type: 'restart' })}>
                 <span class="codicon codicon-debug-restart"></span>
             </button>
             <button
@@ -254,7 +255,7 @@
                             onkeydown={answerPrompt}
                             autocomplete="off"
                             spellcheck="false"
-                            aria-label={item.password ? 'Password asked by R' : 'Answer to R'}
+                            aria-label={item.password ? `Password asked by ${languageName}` : `Answer to ${languageName}`}
                         />
                     {:else if item.state === 'answered'}
                         <span>{item.password ? '••••••' : (item.answer ?? '')}</span>
