@@ -5,12 +5,19 @@
 //   node scripts/download-ark.mjs --target linux-x64
 
 import { execSync } from 'child_process';
-import { mkdirSync, rmSync } from 'fs';
+import { createHash } from 'crypto';
+import { mkdirSync, readFileSync, rmSync } from 'fs';
 import path from 'path';
 import os from 'os';
 
 const ARK_VERSION = '0.1.242';
 const REPO = 'posit-dev/ark';
+
+// sha256 of each release asset (Atelier fork): a changed or corrupted download stops
+// the build. Update together with ARK_VERSION; a target missing here isn't checked.
+const ARK_SHA256 = {
+    'linux-x64': '5164adc2673856657cfd44b9351b9e30dfab796af73bbe7a9610ff988a9a2a47',
+};
 
 // Map VSIX target names to ark release asset suffixes.
 // macOS ships a universal binary; both x64 and arm64 VSIXes use the same asset.
@@ -59,8 +66,15 @@ function main() {
             { stdio: 'inherit' },
         );
 
-        // Extract
+        // Verify, then extract
         const zipPath = path.join(tmpDir, assetName);
+        const expected = ARK_SHA256[suffix];
+        if (expected) {
+            const actual = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
+            if (actual !== expected) {
+                throw new Error(`[download-ark] ${assetName}: sha256 ${actual}, expected ${expected}`);
+            }
+        }
         execSync(`unzip -o "${zipPath}" -d "${destDir}"`, { stdio: 'inherit' });
         execSync(`chmod +x "${path.join(destDir, 'ark')}"`, { stdio: 'inherit' });
 
