@@ -76,6 +76,12 @@ export interface ShowHtmlFileEvent {
     data: Record<string, unknown>;
 }
 
+export interface ShowUrlEvent {
+    event: 'show_url';
+    comm_id: string;
+    data: Record<string, unknown>;
+}
+
 export interface ShowHelpEvent {
     event: 'show_help';
     comm_id: string;
@@ -94,4 +100,4 @@ export interface UpdateDisplayDataEvent {
     display_id?: string | null;
 }
 
-export type SidecarEvent = LspPortEvent | ErrorEvent | KernelStatusEvent | AliveEvent | CommOpenEvent | UiCommOpenEvent | HelpCommOpenEvent | VariablesCommOpenEvent | DataExplorerCommOpenEvent | CommMsgEvent | CommCloseEvent | ShowHtmlFileEvent | ShowHelpEvent | DisplayDataEvent | UpdateDisplayDataEvent;
+export type SidecarEvent = LspPortEvent | ErrorEvent | KernelStatusEvent | AliveEvent | CommOpenEvent | UiCommOpenEvent | HelpCommOpenEvent | VariablesCommOpenEvent | DataExplorerCommOpenEvent | CommMsgEvent | CommCloseEvent | ShowHtmlFileEvent | ShowUrlEvent | ShowHelpEvent | DisplayDataEvent | UpdateDisplayDataEvent;

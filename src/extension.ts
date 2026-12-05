@@ -91,6 +91,9 @@ export function activate(context: vscode.ExtensionContext): void {
         sidecarManager.onDidShowHtmlFile((params) => {
             void htmlViewer?.showHtmlFile(params);
         }),
+        sidecarManager.onDidShowUrl((url) => {
+            void htmlViewer?.showUrl(url);
+        }),
     );
 
     // Connect sidecar plot data events to plot manager

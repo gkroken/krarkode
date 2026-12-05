@@ -215,6 +215,24 @@
       }
     },
     {
+      "title": "ShowUrlEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "comm_id", "data"],
+      "properties": {
+        "event": {
+          "const": "show_url"
+        },
+        "comm_id": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    {
       "title": "ShowHelpEvent",
       "type": "object",
       "additionalProperties": false,

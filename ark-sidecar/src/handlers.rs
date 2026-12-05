@@ -342,6 +342,11 @@ pub(crate) async fn run_plot_watcher(
                                 comm_id: comm_msg.comm_id.0.clone(),
                                 data: data_value,
                             })
+                        } else if method.as_deref() == Some("show_url") {
+                            Some(SidecarEvent::ShowUrl {
+                                comm_id: comm_msg.comm_id.0.clone(),
+                                data: data_value,
+                            })
                         } else if method.as_deref() == Some("show_help") {
                             Some(SidecarEvent::ShowHelp {
                                 comm_id: comm_msg.comm_id.0.clone(),

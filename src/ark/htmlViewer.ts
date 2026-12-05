@@ -8,6 +8,55 @@ import { panelSurface, SideBarSlot, WebviewSurface } from './webviewSurface';
 
 const EMPTY_VIEWER = `<!DOCTYPE html><html><body style="color: var(--vscode-descriptionForeground); font-family: var(--vscode-font-family); padding: 1em;">HTML output from R (htmlwidgets, reports) shows here.</body></html>`;
 
+/** http(s) on this machine: what code-server's port proxy can forward. */
+export function isLocalHttpUrl(uri: { scheme: string; authority: string }): boolean {
+    if (uri.scheme !== 'http' && uri.scheme !== 'https') {
+        return false;
+    }
+    const host = uri.authority.replace(/^[^@]*@/, '').replace(/:\d+$/, '').toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '0.0.0.0';
+}
+
+function escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+/**
+ * A web app in the Viewer: an address bar (the app's own URL), reload, and open in
+ * the browser (a link: VS Code opens a webview's links in the browser), over a frame.
+ */
+export function urlViewerHtml(src: string, shown: string): string {
+    const origin = new URL(src).origin;
+    const nonce = Array.from({ length: 24 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
+    const csp = `default-src 'none'; frame-src ${origin}; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';`;
+    return `<!DOCTYPE html>
+<html><head>
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+  body { display: flex; flex-direction: column; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }
+  .bar { display: flex; align-items: center; gap: 4px; padding: 2px 6px; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+  .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); }
+  .bar button, .bar a { border: none; background: transparent; color: var(--vscode-icon-foreground); cursor: pointer; padding: 2px 6px; border-radius: 4px; text-decoration: none; font: inherit; }
+  .bar button:hover, .bar a:hover { background: var(--vscode-toolbar-hoverBackground); }
+  iframe { flex: 1; border: none; background: white; width: 100%; }
+</style></head>
+<body>
+  <div class="bar">
+    <span class="url" title="${escapeHtml(shown)}">${escapeHtml(shown)}</span>
+    <button id="reload" title="Reload" aria-label="Reload">&#x21bb;</button>
+    <a href="${escapeHtml(src)}" title="Open in the browser" aria-label="Open in the browser">&#x2197;</a>
+  </div>
+  <iframe id="app" src="${escapeHtml(src)}" title="${escapeHtml(shown)}"></iframe>
+  <script nonce="${nonce}">
+    document.getElementById('reload').addEventListener('click', () => {
+      const frame = document.getElementById('app');
+      frame.src = frame.src;
+    });
+  </script>
+</body></html>`;
+}
+
 /**
  * HtmlViewer handles ShowHtmlFile events from Ark.
  * It displays HTML files in webview panels based on the destination parameter.
@@ -19,7 +68,7 @@ export class HtmlViewer implements vscode.Disposable {
     private sideBar: SideBarSlot | undefined;
     private viewSurface: WebviewSurface | undefined;
     /** What to show once VS Code has created the Viewer view. */
-    private pending: { filePath: string; title: string; height: number } | undefined;
+    private pending: ((surface: WebviewSurface) => Promise<void>) | undefined;
 
     public createSideBarSlot(viewId: string): SideBarSlot {
         this.sideBar = new SideBarSlot(
@@ -35,7 +84,7 @@ export class HtmlViewer implements vscode.Disposable {
                 const pending = this.pending;
                 this.pending = undefined;
                 if (pending) {
-                    void this.loadHtmlIntoPanel(surface, pending.filePath, pending.title, pending.height);
+                    void pending(surface);
                 } else {
                     surface.webview.html = EMPTY_VIEWER;
                 }
@@ -49,13 +98,49 @@ export class HtmlViewer implements vscode.Disposable {
     }
 
     private async showInSideBar(filePath: string, title: string, height: number): Promise<void> {
+        await this.showInViewerSurface((surface) => this.loadHtmlIntoPanel(surface, filePath, title, height));
+    }
+
+    /** Loads into the side bar's Viewer view, once VS Code has created it, and shows it. */
+    private async showInViewerSurface(load: (surface: WebviewSurface) => Promise<void>): Promise<void> {
         if (this.viewSurface) {
-            await this.loadHtmlIntoPanel(this.viewSurface, filePath, title, height);
-            await this.sideBar!.open();
+            await load(this.viewSurface);
         } else {
-            this.pending = { filePath, title, height };
-            await this.sideBar!.open();
+            this.pending = load;
         }
+        await this.sideBar!.open();
+    }
+
+    /**
+     * Ark's show_url: a Shiny app or another web server R started. As in Positron, a
+     * local one shows in the Viewer (through code-server's port proxy, so it works in
+     * a browser on another machine) and anything else opens in the browser.
+     */
+    public async showUrl(url: string): Promise<void> {
+        let uri: vscode.Uri;
+        try {
+            uri = vscode.Uri.parse(url, true);
+        } catch {
+            getLogger().log('ui', LogCategory.Html, 'warn', `Not a URL: ${url}`);
+            return;
+        }
+        if (!isLocalHttpUrl(uri)) {
+            await vscode.env.openExternal(uri);
+            return;
+        }
+        const external = (await vscode.env.asExternalUri(uri)).toString(true);
+        const title = `localhost:${uri.authority.split(':')[1] ?? '80'}`;
+        const load = async (surface: WebviewSurface) => {
+            surface.webview.html = urlViewerHtml(external, url);
+            surface.setTitle(title);
+        };
+        if (this.useSideBar()) {
+            await this.showInViewerSurface(load);
+            return;
+        }
+        const panel = this.getOrCreatePanel('viewer', 'Viewer', this.getViewColumn());
+        await load(panelSurface(panel));
+        panel.reveal(undefined, true);
     }
 
     public async showHtmlFile(params: ShowHtmlFileParams): Promise<void> {

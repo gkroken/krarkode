@@ -53,6 +53,9 @@ export class ArkSidecarManager implements vscode.Disposable {
 
     private readonly _onDidShowHtmlFile = new vscode.EventEmitter<ShowHtmlFileParams>();
     public readonly onDidShowHtmlFile = this._onDidShowHtmlFile.event;
+    /** Ark asks to show a URL: a Shiny app or another local web server. */
+    private readonly _onDidShowUrl = new vscode.EventEmitter<string>();
+    public readonly onDidShowUrl = this._onDidShowUrl.event;
 
     private readonly _onDidReceivePlotData = new vscode.EventEmitter<PlotDataParams>();
     public readonly onDidReceivePlotData = this._onDidReceivePlotData.event;
@@ -216,6 +219,7 @@ export class ArkSidecarManager implements vscode.Disposable {
         this._onDidReceiveCommMessage.dispose();
         this._onDidClosePlotComm.dispose();
         this._onDidShowHtmlFile.dispose();
+        this._onDidShowUrl.dispose();
         this._onDidShowHelp.dispose();
         this._onDidReceivePlotData.dispose();
         this._onDidStart.dispose();
@@ -477,6 +481,14 @@ export class ArkSidecarManager implements vscode.Disposable {
             return;
         }
 
+        if (msg.event === 'show_url') {
+            const params = (msg.data as Record<string, unknown> | undefined)?.params as { url?: unknown } | undefined;
+            if (typeof params?.url === 'string') {
+                this._onDidShowUrl.fire(params.url);
+            }
+            return;
+        }
+
         if (msg.event === 'show_help') {
             const data = msg.data as Record<string, unknown> | undefined;
             if (data?.params) {
@@ -671,6 +683,7 @@ const SIDECAR_EVENTS = new Set<SidecarEvent['event']>([
     'comm_close',
     'ui_comm_open',
     'show_html_file',
+    'show_url',
     'help_comm_open',
     'show_help',
     'variables_comm_open',

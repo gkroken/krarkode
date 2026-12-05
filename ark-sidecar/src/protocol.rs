@@ -59,6 +59,11 @@ pub(crate) enum SidecarEvent {
         comm_id: String,
         data: Value,
     },
+    /// Ark's UI comm asks to show a URL (a Shiny app, a local web server).
+    ShowUrl {
+        comm_id: String,
+        data: Value,
+    },
     DisplayData {
         data: String,
         display_id: Option<String>,
@@ -74,5 +79,23 @@ pub(crate) fn emit_event(event: SidecarEvent) {
     match serde_json::to_string(&event) {
         Ok(payload) => println!("{payload}"),
         Err(err) => error!(error = ?err, "Sidecar: failed to serialize event"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SidecarEvent;
+    use serde_json::json;
+
+    #[test]
+    fn show_url_is_sent_as_its_own_event() {
+        let event = SidecarEvent::ShowUrl {
+            comm_id: "ui".to_string(),
+            data: json!({"method": "show_url", "params": {"url": "http://127.0.0.1:7654/"}}),
+        };
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"event": "show_url", "comm_id": "ui", "data": {"method": "show_url", "params": {"url": "http://127.0.0.1:7654/"}}})
+        );
     }
 }
