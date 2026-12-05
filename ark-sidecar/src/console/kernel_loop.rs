@@ -87,6 +87,8 @@ pub(crate) async fn run_kernel_loop(
     // only while the request is still pending.
     let mut pending_input: Option<JupyterMessage> = None;
     let mut pending_rpc: Option<JupyterMessage> = None;
+    // The id of pending_rpc's request to the extension, to cancel it if R stops waiting.
+    let mut pending_rpc_call: Option<u64> = None;
     let (rpc_done_tx, mut rpc_done_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Value)>();
 
     let (mut heartbeat_disconnect_rx, heartbeat_handle) =
@@ -193,7 +195,8 @@ pub(crate) async fn run_kernel_loop(
                             pending_rpc = Some(message);
                             match &ui_rpc {
                                 Some(client) => {
-                                    let answer = client.call(&method, params);
+                                    let (call_id, answer) = client.call_with_id(&method, params);
+                                    pending_rpc_call = Some(call_id);
                                     let done_tx = rpc_done_tx.clone();
                                     tokio::spawn(async move {
                                         let content = answer.await.unwrap_or_else(|_| {
@@ -224,6 +227,7 @@ pub(crate) async fn run_kernel_loop(
             Some((msg_id, content)) = rpc_done_rx.recv() => {
                 match pending_rpc.take() {
                     Some(request) if request.header.msg_id == msg_id => {
+                        pending_rpc_call = None;
                         let reply = UnknownMessage { msg_type: "rpc_reply".to_string(), content };
                         if let Err(err) = stdin.send(reply.as_child_of(&request)).await {
                             warn!(error = ?err, "Console kernel_loop: failed to send rpc_reply");
@@ -263,6 +267,7 @@ pub(crate) async fn run_kernel_loop(
                     let _ = ui_event_tx.send(ConsoleUiEvent::InputCancelled);
                 }
                 pending_rpc = None;
+                cancel_rpc_call(&ui_rpc, &mut pending_rpc_call);
                 if current_exec_msg_id.is_some() {
                     debug!("Console kernel_loop: sending InterruptRequest to kernel");
                     let interrupt = InterruptRequest {};
@@ -311,6 +316,7 @@ pub(crate) async fn run_kernel_loop(
                                     let _ = ui_event_tx.send(ConsoleUiEvent::InputCancelled);
                                 }
                                 pending_rpc = None;
+                                cancel_rpc_call(&ui_rpc, &mut pending_rpc_call);
                                 let _ = ui_event_tx.send(ConsoleUiEvent::ExecutionDone);
                                 if exit_after_exec {
                                     debug!("Console kernel_loop: exit_after_exec set, breaking");
@@ -404,6 +410,13 @@ pub(crate) async fn run_kernel_loop(
     stop_heartbeat_monitor(heartbeat_handle);
     debug!("Console kernel_loop: exiting");
     Ok(())
+}
+
+/// R stopped waiting for a front-end request: the extension closes its box.
+fn cancel_rpc_call(ui_rpc: &Option<UiRpcClient>, pending_rpc_call: &mut Option<u64>) {
+    if let (Some(client), Some(id)) = (ui_rpc, pending_rpc_call.take()) {
+        client.cancel(id);
+    }
 }
 
 fn handle_transport_disconnect<E: std::fmt::Debug>(

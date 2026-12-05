@@ -11,6 +11,8 @@
 //   console -> extension: {"id": 1, "method": "ask_for_password", "params": {...}}\n
 //   extension -> console: {"id": 1, "result": "..."}\n
 //                     or: {"id": 1, "error": {"code": -32601, "message": "..."}}\n
+//   console -> extension: {"cancel": 1}\n   (the kernel no longer waits: an interrupt;
+//                                           the extension closes the request's box)
 //
 // The reply's `result` or `error` becomes the rpc_reply's content as is. When the
 // extension's side has gone (a reload restarts the extension host; this console's
@@ -133,6 +135,11 @@ impl UiRpcClient {
     /// `{"error": ...}`). Always resolves: with an error at once if no extension
     /// can be reached.
     pub(crate) fn call(&self, method: &str, params: Value) -> oneshot::Receiver<Value> {
+        self.call_with_id(method, params).1
+    }
+
+    /// call(), with the request's id, for cancel().
+    pub(crate) fn call_with_id(&self, method: &str, params: Value) -> (u64, oneshot::Receiver<Value>) {
         let (tx, rx) = oneshot::channel();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let line = format!("{}\n", json!({ "id": id, "method": method, "params": params }));
@@ -155,7 +162,20 @@ impl UiRpcClient {
                 }
             }
         });
-        rx
+        (id, rx)
+    }
+
+    /// The kernel no longer waits for request `id` (an interrupt): tells the extension,
+    /// which closes the box it opened for it. Its late answer, if any, is dropped.
+    pub(crate) fn cancel(&self, id: u64) {
+        let conn = Arc::clone(&self.conn);
+        tokio::spawn(async move {
+            let guard = conn.lock().await;
+            if let Some(conn) = guard.as_ref().filter(|c| c.is_open()) {
+                conn.pending.lock().unwrap().remove(&id);
+                let _ = conn.writer_tx.send(format!("{}\n", json!({ "cancel": id })));
+            }
+        });
     }
 }
 
@@ -268,6 +288,37 @@ mod tests {
         let client = UiRpcClient::connect(path.to_str().unwrap()).await.unwrap();
         let content = client.call("workspace_folder", Value::Null).await.unwrap();
         assert_eq!(content, json!({ "result": "workspace_folder" }));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancel_tells_the_extension_and_drops_the_late_answer() {
+        let dir = std::env::temp_dir().join(format!("ui-rpc-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let (seen_tx, mut seen_rx) = mpsc::unbounded_channel::<Value>();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut lines = BufReader::new(r).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let msg: Value = serde_json::from_str(&line).unwrap();
+                let _ = seen_tx.send(msg.clone());
+                if let Some(id) = msg.get("cancel") {
+                    // Answers anyway, late: the console must drop it.
+                    w.write_all(format!("{}\n", json!({ "id": id, "result": "late" })).as_bytes()).await.unwrap();
+                }
+            }
+        });
+        let client = UiRpcClient::connect(path.to_str().unwrap()).await.unwrap();
+        let (id, mut answer) = client.call_with_id("ask_for_password", json!({ "prompt": "Pw" }));
+        assert_eq!(seen_rx.recv().await.unwrap()["method"], "ask_for_password");
+        client.cancel(id);
+        assert_eq!(seen_rx.recv().await.unwrap(), json!({ "cancel": id }));
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        // Nobody answers it: the sender was dropped with the pending entry.
+        assert!(answer.try_recv().is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
