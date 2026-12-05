@@ -67,5 +67,10 @@ pull requests. The rest is Atelier's own.
   answers the same `positron.variables` comm as Ark. matplotlib figures go to Plots
   (its inline backend's PNGs; the Console prints nothing for them), Plotly figures to
   the Viewer (the same module renders them to a standalone HTML file, plotly.js
-  inlined, and sends Ark's `show_html_file` on the `positron.ui` comm). Other HTML
-  output (Altair, Bokeh) isn't routed yet (`atelier/PYTHON.md`).
+  inlined, and sends Ark's `show_html_file` on the `positron.ui` comm), and so do
+  Bokeh plots (BokehJS inlined), Altair charts (Vega bundled by `vl-convert-python`,
+  if installed) and other display output whose scripts are all inline. HTML that loads
+  scripts from the web (folium) stays as text: the Viewer allows only inline and local
+  scripts (and eval, which Vega needs). `krarkode.runPythonSelection` takes an optional
+  code string, as `krarkode.runSelection` does (Atelier sends Quarto's Python cells
+  through it).

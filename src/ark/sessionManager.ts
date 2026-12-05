@@ -103,7 +103,9 @@ export class ArkSessionManager {
             vscode.commands.registerCommand('krarkode.createPythonSession', () =>
                 this.createSession(undefined, undefined, 'console', undefined, { language: 'python' }),
             ),
-            vscode.commands.registerCommand('krarkode.runPythonSelection', () => this.runPythonFromEditor()),
+            vscode.commands.registerCommand('krarkode.runPythonSelection', (code?: unknown) =>
+                typeof code === 'string' ? this.runPython(code) : this.runPythonFromEditor(),
+            ),
             vscode.commands.registerCommand('krarkode.createNamedArkSession', async () => {
                 const name = await vscode.window.showInputBox({
                     prompt: 'Name for the new Ark session (in Atelier, the name of a saved workspace brings it back)',
@@ -578,6 +580,15 @@ export class ArkSessionManager {
             editor.selection = new vscode.Selection(position, position);
             editor.revealRange(new vscode.Range(position, position));
         }
+        await this.runPython(code);
+    }
+
+    /**
+     * Runs Python code in the Python session the Console last used, starting one if there
+     * is none: the editor's Ctrl+Enter, and code other extensions pass
+     * (krarkode.runPythonSelection with a string: Quarto's Python cells in Atelier).
+     */
+    private async runPython(code: string): Promise<void> {
         code = dedent(code);
         if (code.trim() === '') {
             return;

@@ -104,5 +104,51 @@ class Viewer(unittest.TestCase):
             self.assertEqual(f.read(), f"<p>{k.Ui.KEEP_FILES + 4}</p>")
 
 
+class Routing(unittest.TestCase):
+    def ui(self):
+        sent = []
+
+        class Comm:
+            def send(self, event):
+                sent.append(event)
+
+        ui = k.Ui()
+        ui.comms.append(Comm())
+        return ui, sent
+
+    def test_a_table_stays_in_the_console(self):
+        ui, sent = self.ui()
+        table = {"text/html": "<table><tr><td>1</td></tr></table>", "text/plain": "   a\n0  1"}
+        self.assertFalse(k.route_to_viewer(ui, table))
+        self.assertEqual(sent, [])
+
+    def test_inline_scripts_go_to_the_viewer_web_scripts_dont(self):
+        ui, sent = self.ui()
+        self.assertTrue(k.route_to_viewer(ui, {"text/html": "<div id=a></div><script>draw()</script>"}))
+        self.assertEqual(sent[0]["method"], "show_html_file")
+        with open(sent[0]["params"]["path"]) as f:
+            self.assertTrue(f.read().startswith("<!DOCTYPE html>"))
+        for page in (
+            '<script src="https://cdn.x/leaflet.js"></script>',
+            "<script src='//cdn.x/a.js'></script>",
+            '<script>load("https://cdn.jsdelivr.net/npm/vega@6?noext")</script>',
+        ):
+            self.assertFalse(k.route_to_viewer(ui, {"text/html": page}), page)
+
+    def test_vega_lite_goes_to_the_viewer(self):
+        ui, sent = self.ui()
+        spec = {"mark": "bar", "data": {"values": [{"a": 1}]}}
+        self.assertTrue(k.route_to_viewer(ui, {"application/vnd.vegalite.v5+json": spec, "text/plain": "alt.Chart(...)"}))
+        with open(sent[0]["params"]["path"]) as f:
+            page = f.read()
+        try:
+            import vl_convert  # noqa: F401
+        except ImportError:
+            self.assertIn("vl-convert-python", page)
+
+    def test_without_a_viewer_nothing_is_routed(self):
+        self.assertFalse(k.route_to_viewer(k.Ui(), {"text/html": "<script>x()</script>"}))
+
+
 if __name__ == "__main__":
     unittest.main()

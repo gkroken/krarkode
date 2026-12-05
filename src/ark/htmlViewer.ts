@@ -226,8 +226,11 @@ export class HtmlViewer implements vscode.Disposable {
             const baseUri = panel.webview.asWebviewUri(vscode.Uri.file(baseDir));
 
             // Inject base tag to resolve relative paths
-            // Also add CSP meta tag for security
-            const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data: file: https:; style-src ${panel.webview.cspSource} 'unsafe-inline'; script-src 'unsafe-inline' ${panel.webview.cspSource}; font-src ${panel.webview.cspSource} data:;">`;
+            // Also add CSP meta tag for security. 'unsafe-eval': Vega (Altair charts)
+            // compiles its expressions with new Function; the page already runs its own
+            // inline scripts, so eval gives it nothing more, and it is the user's own
+            // output in an isolated webview. Scripts from the web stay blocked.
+            const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data: file: https:; style-src ${panel.webview.cspSource} 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval' ${panel.webview.cspSource}; font-src ${panel.webview.cspSource} data:;">`;
             const baseTag = `<base href="${baseUri}/">`;
 
             // Insert base and csp tags into head

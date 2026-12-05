@@ -1,6 +1,6 @@
 # Python in the Console (plan)
 
-Status: P1–P5 done (2026-12-05), in 0.5.1 (0.5.0 had krarkode-5f1ed61-F1, Variables slowing down with large values), pinned in Atelier. Open: Altair and Bokeh output; Quarto's Python cells (the Jupyter stand-in was not tried).
+Status: P1–P5 done (2026-12-05), with Altair/Bokeh/interactive HTML and Quarto's Python cells (2026-12-06, 0.5.2). Open: HTML that loads scripts from the web (folium).
 
 Goal: Python in VS Code works the way R now does, as in Positron. A Python session
 runs in the Console next to R sessions; Variables and Plots in the R Session side bar

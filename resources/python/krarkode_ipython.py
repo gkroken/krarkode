@@ -8,11 +8,14 @@
 #
 # The Viewer: the front end also opens a "positron.ui" comm; on it this sends what Ark
 # sends for htmlwidgets, "show_html_file", for Plotly figures (rendered to a standalone
-# HTML file by a Plotly renderer registered once plotly is imported). matplotlib needs
-# nothing: its inline backend's PNGs go to Plots like any kernel's images.
+# HTML file by a Plotly renderer registered once plotly is imported), Bokeh plots (a
+# notebook hook, BokehJS inlined), Altair charts (Vega-Lite, bundled by vl-convert) and
+# other display output with inline scripts. matplotlib needs nothing: its inline
+# backend's PNGs go to Plots like any kernel's images.
 
 import itertools
 import os
+import re
 import reprlib
 import sys
 import time
@@ -462,14 +465,144 @@ class _AfterImport:
         return spec
 
 
+VEGA_LITE = "application/vnd.vegalite."
+VEGA = "application/vnd.vega."
+_SCRIPT = re.compile(r"<script\b", re.IGNORECASE)
+_EXTERNAL_SCRIPT = re.compile(r"<script\b[^>]*\bsrc\s*=\s*[\"']?(https?:)?//", re.IGNORECASE)
+# Script code that loads more from the web (Altair's HTML injects Vega from a CDN).
+_SCRIPT_BODY = re.compile(r"<script\b[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL)
+_WEB_URL = re.compile(r"(https?:)?//[a-z0-9.-]+\.[a-z]{2,}/", re.IGNORECASE)
+
+
+def _page(body, title):
+    return (
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+        f"<title>{title}</title></head><body>{body}</body></html>"
+    )
+
+
+def vega_html(data):
+    """A standalone page for a Vega or Vega-Lite spec (Altair), or None if data has none."""
+    key = next((k for k in data if k.startswith(VEGA_LITE) or k.startswith(VEGA)), None)
+    if key is None:
+        return None
+    try:
+        import vl_convert
+    except ImportError:
+        # The Viewer runs only inline scripts: Vega's JavaScript has to come with the page,
+        # and vl-convert is what bundles it (Altair's own "inline" HTML needs it too).
+        return _page(
+            "<p style='font-family:sans-serif'>To show Altair (Vega-Lite) charts here, install "
+            "<code>vl-convert-python</code> into this session's Python environment "
+            "(<code>pip install vl-convert-python</code>), then show the chart again.</p>",
+            "Altair",
+        )
+    spec = data[key]
+    if key.startswith(VEGA_LITE):
+        return vl_convert.vegalite_to_html(spec, bundle=True)
+    return vl_convert.vega_to_html(spec, bundle=True)
+
+
+def interactive_html(data):
+    """Display HTML that runs scripts, all inline (so it works in the Viewer), else None.
+
+    A pandas table (no script) stays text in the Console; a page that loads scripts from
+    the web (folium) would be blocked by the Viewer's policy, so it stays too.
+    """
+    html = data.get("text/html")
+    if not isinstance(html, str) or not _SCRIPT.search(html) or _EXTERNAL_SCRIPT.search(html):
+        return None
+    if any(_WEB_URL.search(body) for body in _SCRIPT_BODY.findall(html)):
+        return None
+    return html if html.lstrip().lower().startswith(("<!doctype", "<html")) else _page(html, "Output")
+
+
+def route_to_viewer(ui, data):
+    """Shows a display's interactive output in the Viewer; True if it did."""
+    if not ui.comms or not isinstance(data, dict):
+        return False
+    html = vega_html(data)
+    title = "Altair"
+    if html is None:
+        html = interactive_html(data)
+        title = "Output"
+    return html is not None and ui.show_html(html, title)
+
+
+def use_viewer_for_displays(shell, ui):
+    """display(x) and a cell's value: interactive output goes to the Viewer, and nothing
+    is printed for it in the Console (as for plots)."""
+    formatter = shell.display_formatter
+    original = formatter.format
+
+    def format(obj, include=None, exclude=None):
+        data, metadata = original(obj, include=include, exclude=exclude)
+        try:
+            if route_to_viewer(ui, data):
+                return {}, {}
+        except Exception as err:
+            print(f"krarkode: couldn't show this in the Viewer: {err}", file=sys.stderr)
+        return data, metadata
+
+    formatter.format = format
+
+
+def use_viewer_for_altair():
+    """Once altair is imported: its "mimetype" renderer, so charts come as a Vega-Lite
+    spec (which vega_html bundles), not HTML that loads Vega from a CDN."""
+    altair = sys.modules.get("altair")
+    if altair is None or getattr(altair, "_krarkode", False):
+        return
+    try:
+        if altair.renderers.active == "default":
+            altair.renderers.enable("mimetype")
+    except Exception:
+        pass
+    altair._krarkode = True
+
+
+def use_viewer_for_bokeh(ui):
+    """Once bokeh.io is imported: show() goes to the Viewer, as a page with BokehJS inlined.
+
+    Bokeh's notebook mode is told to use our hook (there is no Jupyter front end here to
+    run its own), so output_notebook() and show() both end up in the Viewer.
+    """
+    io = sys.modules.get("bokeh.io")
+    if io is None or getattr(io, "_krarkode", False):
+        return
+    from bokeh.embed import file_html
+    from bokeh.io.notebook import install_notebook_hook
+    from bokeh.resources import INLINE
+
+    def load(*_args, **_kwargs):
+        return None
+
+    def show_doc(obj, state, notebook_handle=None):
+        if not ui.show_html(file_html(obj, INLINE, "Bokeh"), "Bokeh"):
+            print("krarkode: no Viewer connected for this plot", file=sys.stderr)
+
+    def show_app(*_args, **_kwargs):
+        print("krarkode: Bokeh server apps don't show in the Viewer; run them with "
+              "'bokeh serve' and open the port.", file=sys.stderr)
+
+    install_notebook_hook("jupyter", load, show_doc, show_app, overwrite=True)
+    io.output_notebook(hide_banner=True)
+    io._krarkode = True
+
+
 def load_ipython_extension(shell):
     variables = Variables(shell)
     ui = Ui()
     shell.kernel.comm_manager.register_target(VARIABLES_TARGET, variables.open)
     shell.kernel.comm_manager.register_target(UI_TARGET, ui.open)
-    # As soon as plotly.io is imported (also mid-cell), and if it already was.
+    # As soon as plotly.io or bokeh.io is imported (also mid-cell), and if it already was.
     sys.meta_path.insert(0, _AfterImport("plotly.io", lambda: use_viewer_for_plotly(ui)))
+    sys.meta_path.insert(0, _AfterImport("bokeh.io", lambda: use_viewer_for_bokeh(ui)))
+    sys.meta_path.insert(0, _AfterImport("altair", use_viewer_for_altair))
     use_viewer_for_plotly(ui)
+    use_viewer_for_altair()
+    use_viewer_for_bokeh(ui)
+    use_viewer_for_displays(shell, ui)
     shell.events.register("post_run_cell", variables.post_run)
     shell._krarkode_variables = variables
     shell._krarkode_ui = ui
