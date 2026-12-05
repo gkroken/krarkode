@@ -90,6 +90,7 @@ vi.mock('vscode', () => ({
 // --- Import after mocks ---
 
 import { PlotManager } from '../plotManager';
+import { panelSurface, WebviewSurface } from '../webviewSurface';
 
 // --- Helpers ---
 
@@ -171,7 +172,7 @@ describe('PlotManager.switchSession', () => {
 
     test('closes panel when new session has no plots', () => {
         // Simulate existing panel
-        (manager as any).panel = mockPanel;
+        (manager as any).panel = panelSurface(mockPanel as any);
         mockFs.existsSync.mockReturnValue(false);
 
         manager.switchSession('empty-session');
@@ -180,8 +181,28 @@ describe('PlotManager.switchSession', () => {
         expect(manager.getPlotCount()).toBe(0);
     });
 
+    test('a side-bar Plots view stays, empty, when the new session has no plots', () => {
+        const webview = { html: '', onDidReceiveMessage: vi.fn(), postMessage: vi.fn(), cspSource: 'csp', asWebviewUri: (u: unknown) => u };
+        const view: WebviewSurface = {
+            kind: 'view',
+            webview: webview as any,
+            onDidDispose: vi.fn() as any,
+            reveal: vi.fn(),
+            close: vi.fn(),
+            setTitle: vi.fn(),
+        };
+        (manager as any).panel = view;
+        mockFs.existsSync.mockReturnValue(false);
+
+        manager.switchSession('empty-session');
+
+        expect(view.close).not.toHaveBeenCalled();
+        expect((manager as any).panel).toBe(view);
+        expect(webview.html).not.toBe('');
+    });
+
     test('renders webview when new session has plots', () => {
-        (manager as any).panel = mockPanel;
+        (manager as any).panel = panelSurface(mockPanel as any);
         setSessionPlots('s2', [{ id: 'p1', base64Data: 'AAAA', mimeType: 'image/png' }]);
 
         manager.switchSession('s2');
@@ -217,7 +238,7 @@ describe('PlotManager.switchSession', () => {
 
     test('handles switch to undefined session', () => {
         (manager as any).sessionName = 's1';
-        (manager as any).panel = mockPanel;
+        (manager as any).panel = panelSurface(mockPanel as any);
 
         manager.switchSession(undefined);
 
@@ -234,7 +255,7 @@ describe('PlotManager history limit', () => {
         mockFs.existsSync.mockReturnValue(false);
         manager = new PlotManager();
         manager.setMaxHistory(2);
-        (manager as any).panel = mockPanel;
+        (manager as any).panel = panelSurface(mockPanel as any);
         (manager as any).webviewReady = true;
     });
 

@@ -4,6 +4,9 @@ import * as vscode from 'vscode';
 import * as util from '../util';
 import type { ShowHtmlFileParams } from './sidecarManager';
 import { getLogger, LogCategory } from '../logging/logger';
+import { panelSurface, SideBarSlot, WebviewSurface } from './webviewSurface';
+
+const EMPTY_VIEWER = `<!DOCTYPE html><html><body style="color: var(--vscode-descriptionForeground); font-family: var(--vscode-font-family); padding: 1em;">HTML output from R (htmlwidgets, reports) shows here.</body></html>`;
 
 /**
  * HtmlViewer handles ShowHtmlFile events from Ark.
@@ -12,6 +15,48 @@ import { getLogger, LogCategory } from '../logging/logger';
 export class HtmlViewer implements vscode.Disposable {
     private readonly panels = new Map<string, vscode.WebviewPanel>();
     private readonly outputChannel = getLogger().createChannel('ui', LogCategory.Html);
+    /** The side bar's Viewer view (krarkode.html.viewColumn = SideBar, the default). */
+    private sideBar: SideBarSlot | undefined;
+    private viewSurface: WebviewSurface | undefined;
+    /** What to show once VS Code has created the Viewer view. */
+    private pending: { filePath: string; title: string; height: number } | undefined;
+
+    public createSideBarSlot(viewId: string): SideBarSlot {
+        this.sideBar = new SideBarSlot(
+            viewId,
+            { enableScripts: true, localResourceRoots: [vscode.Uri.file('/')] },
+            (surface) => {
+                this.viewSurface = surface;
+                surface.onDidDispose(() => {
+                    if (this.viewSurface === surface) {
+                        this.viewSurface = undefined;
+                    }
+                });
+                const pending = this.pending;
+                this.pending = undefined;
+                if (pending) {
+                    void this.loadHtmlIntoPanel(surface, pending.filePath, pending.title, pending.height);
+                } else {
+                    surface.webview.html = EMPTY_VIEWER;
+                }
+            },
+        );
+        return this.sideBar;
+    }
+
+    private useSideBar(): boolean {
+        return this.sideBar !== undefined && util.config().get<string>('krarkode.html.viewColumn') === 'SideBar';
+    }
+
+    private async showInSideBar(filePath: string, title: string, height: number): Promise<void> {
+        if (this.viewSurface) {
+            await this.loadHtmlIntoPanel(this.viewSurface, filePath, title, height);
+            await this.sideBar!.open();
+        } else {
+            this.pending = { filePath, title, height };
+            await this.sideBar!.open();
+        }
+    }
 
     public async showHtmlFile(params: ShowHtmlFileParams): Promise<void> {
         const { path: filePath, title, destination, height } = params;
@@ -45,10 +90,14 @@ export class HtmlViewer implements vscode.Disposable {
     }
 
     private async showInViewer(filePath: string, title: string, height: number): Promise<void> {
+        if (this.useSideBar()) {
+            await this.showInSideBar(filePath, title, height);
+            return;
+        }
         const viewColumn = this.getViewColumn();
         const panel = this.getOrCreatePanel('viewer', title || 'HTML Viewer', viewColumn);
 
-        await this.loadHtmlIntoPanel(panel, filePath, title, height);
+        await this.loadHtmlIntoPanel(panelSurface(panel), filePath, title, height);
         // Don't override user's manual panel placement
         panel.reveal(undefined, true);
     }
@@ -59,11 +108,16 @@ export class HtmlViewer implements vscode.Disposable {
         if (configured === 'Disable') {
             return;
         }
+        // In the side bar, HTML "plots" (htmlwidgets) go to the Viewer, as in Positron.
+        if (this.useSideBar()) {
+            await this.showInSideBar(filePath, title, height);
+            return;
+        }
 
         const viewColumn = this.asViewColumn(configured, vscode.ViewColumn.Two);
         const panel = this.getOrCreatePanel('plot', title || 'Plot', viewColumn);
 
-        await this.loadHtmlIntoPanel(panel, filePath, title, height);
+        await this.loadHtmlIntoPanel(panelSurface(panel), filePath, title, height);
         // Don't override user's manual panel placement
         panel.reveal(undefined, true);
     }
@@ -74,7 +128,7 @@ export class HtmlViewer implements vscode.Disposable {
     }
 
     private async loadHtmlIntoPanel(
-        panel: vscode.WebviewPanel,
+        panel: WebviewSurface,
         filePath: string,
         title: string,
         _height: number,
@@ -103,7 +157,7 @@ export class HtmlViewer implements vscode.Disposable {
             panel.webview.html = htmlContent;
 
             if (title) {
-                panel.title = title;
+                panel.setTitle(title);
             }
         } catch (err) {
             getLogger().log(

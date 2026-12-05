@@ -77,7 +77,8 @@ export class ArkSessionManager {
         context.subscriptions.push(
             // A name only from code (no session yet, or a restart); the palette passes none.
             vscode.commands.registerCommand('krarkode.createArkSession', (name?: unknown) =>
-                this.createSession(typeof name === 'string' ? name : undefined),
+                // From code (running code with no session): the editor keeps focus.
+                typeof name === 'string' ? this.createSession(name, undefined, 'editor') : this.createSession(),
             ),
             // In the terminal console, clicking into a session's console makes it the active session.
             vscode.window.onDidChangeActiveTerminal(async (terminal) => {
@@ -447,6 +448,13 @@ export class ArkSessionManager {
         this.consoleView = view;
     }
 
+    private revealSessionViews: () => Promise<void> = async () => undefined;
+
+    /** Shows the R Session side bar (Variables, Plots, Viewer) when a session starts. */
+    setSessionViewsRevealer(reveal: () => Promise<void>): void {
+        this.revealSessionViews = reveal;
+    }
+
     /** What the Console view needs from here. */
     consoleHost(): ConsoleHost {
         return {
@@ -516,7 +524,7 @@ export class ArkSessionManager {
         await this.createSession(name, rBinary);
     }
 
-    private async createSession(name?: string, rBinary?: string): Promise<void> {
+    private async createSession(name?: string, rBinary?: string, focus: 'console' | 'editor' = 'console'): Promise<void> {
         const nameInput = name ?? await vscode.window.showInputBox({
             prompt: 'Ark session name',
             placeHolder: 'analysis',
@@ -607,7 +615,11 @@ export class ArkSessionManager {
 
                 progress.report({ message: 'Connecting…' });
                 await sessionRegistry.upsertSessionValidated(entry);
+                await this.revealSessionViews();
                 await this.openConsoleForEntry(entry);
+                if (focus === 'editor' && vscode.window.activeTextEditor) {
+                    await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+                }
 
                 // Show "Starting" instead of "Unknown" while sidecar connects
                 this.kernelStatus = 'starting';
@@ -1207,6 +1219,13 @@ export class ArkSessionManager {
             startupFile,
         });
 
+        // Ark logs to stderr, which R's console output carries: to a file in the
+        // session's folder instead, as Positron does (unless the template says where).
+        let command = kernelCommand;
+        if (!/(^|\s)--log(\s|=)/.test(kernelTemplate)) {
+            command += ` --log ${shellEscape(path.join(path.dirname(connectionFile), 'ark.log'))}`;
+        }
+
         const envParts: string[] = [`ARK_CONNECTION_FILE=${shellEscape(connectionFile)}`];
 
         const arkLogLevel = getArkLogLevel();
@@ -1224,7 +1243,7 @@ export class ArkSessionManager {
             envParts.push(`R_HOME=${shellEscape(rHome)}`);
         }
 
-        return `${envParts.join(' ')} ${kernelCommand}`;
+        return `${envParts.join(' ')} ${command}`;
     }
 
     private async resolveRHome(rBinaryPath?: string): Promise<string | undefined> {

@@ -8,31 +8,40 @@
     } = $props();
 </script>
 
+<!-- Icon buttons, as in VS Code's own view toolbars: it fits a narrow side bar. -->
 <div class="toolbar">
     <div class="toolbar-group">
-        <button onclick={() => sendCommand('previous')} disabled={!plotStore.hasPrevious} title="Previous plot (Left Arrow)">&#9664; Prev</button>
+        <button onclick={() => sendCommand('previous')} disabled={!plotStore.hasPrevious} title="Previous plot (Left Arrow)" aria-label="Previous plot">
+            <span class="codicon codicon-arrow-left"></span>
+        </button>
         <span class="nav-info">{plotStore.navText}</span>
-        <button onclick={() => sendCommand('next')} disabled={!plotStore.hasNext} title="Next plot (Right Arrow)">Next &#9654;</button>
+        <button onclick={() => sendCommand('next')} disabled={!plotStore.hasNext} title="Next plot (Right Arrow)" aria-label="Next plot">
+            <span class="codicon codicon-arrow-right"></span>
+        </button>
     </div>
-    <div class="toolbar-separator"></div>
     <div class="toolbar-group">
-        <button onclick={() => sendCommand('toggleLayout')} title="Toggle thumbnail layout">Thumbnail Layout: {plotStore.layout}</button>
+        <button onclick={() => sendCommand('zoomOut')} title="Zoom out (-)" aria-label="Zoom out">
+            <span class="codicon codicon-zoom-out"></span>
+        </button>
+        <button class="text" onclick={() => sendCommand('zoomReset')} title="Reset zoom to 100%" aria-label="Reset zoom">{plotStore.zoomText}</button>
+        <button onclick={() => sendCommand('zoomIn')} title="Zoom in (+)" aria-label="Zoom in">
+            <span class="codicon codicon-zoom-in"></span>
+        </button>
     </div>
-    <div class="toolbar-separator"></div>
+    <div class="spacer"></div>
     <div class="toolbar-group">
-        <button onclick={() => sendCommand('zoomOut')} title="Zoom out (-)">&#8722;</button>
-        <span class="zoom-info">{plotStore.zoomText}</span>
-        <button onclick={() => sendCommand('zoomIn')} title="Zoom in (+)">+</button>
-        <button onclick={() => sendCommand('zoomReset')} title="Reset zoom to 100%">100%</button>
-    </div>
-    <div class="toolbar-separator"></div>
-    <div class="toolbar-group">
-        <button class:active={plotStore.fullWindow} onclick={() => sendCommand('toggleFullWindow')} title="Toggle full panel (Esc to exit)">Show in Full Panel</button>
-    </div>
-    <div class="toolbar-separator"></div>
-    <div class="toolbar-group">
-        <button onclick={() => sendCommand('save')} title="Save plot to file">Save</button>
-        <button onclick={() => sendCommand('clear')} title="Clear all plots">Clear</button>
+        <button onclick={() => sendCommand('toggleLayout')} title="Thumbnails: {plotStore.layout} (click to change)" aria-label="Change thumbnail layout">
+            <span class="codicon codicon-layout"></span>
+        </button>
+        <button class:active={plotStore.fullWindow} onclick={() => sendCommand('toggleFullWindow')} title="Plot only, no thumbnails (Esc to exit)" aria-label="Plot only">
+            <span class="codicon codicon-screen-full"></span>
+        </button>
+        <button onclick={() => sendCommand('save')} title="Save plot to file" aria-label="Save plot">
+            <span class="codicon codicon-save"></span>
+        </button>
+        <button onclick={() => sendCommand('clear')} title="Clear all plots" aria-label="Clear all plots">
+            <span class="codicon codicon-clear-all"></span>
+        </button>
     </div>
 </div>
 
@@ -40,68 +49,63 @@
     .toolbar {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 8px 12px;
-        background: color-mix(in srgb, var(--vscode-sideBar-background) 85%, transparent);
-        backdrop-filter: blur(8px);
+        gap: 4px;
+        padding: 2px 6px;
+        background: var(--vscode-sideBar-background, var(--vscode-editor-background));
         flex-wrap: wrap;
         position: sticky;
         top: 0;
         z-index: 10;
         flex-shrink: 0;
+        border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent);
     }
 
     .toolbar-group {
         display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 1px;
     }
 
-    .toolbar-separator {
-        width: 1px;
-        height: 20px;
-        background: var(--vscode-editorWidget-border);
-        margin: 0 4px;
+    .spacer {
+        flex: 1;
     }
 
     .toolbar button {
-        background: var(--vscode-button-background);
-        color: var(--vscode-button-foreground);
-        border: none;
-        padding: 4px 10px;
-        cursor: pointer;
-        border-radius: 3px;
-        font-size: 0.9em;
         display: flex;
         align-items: center;
-        gap: 4px;
+        justify-content: center;
+        min-width: 22px;
+        height: 22px;
+        padding: 0 3px;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--vscode-icon-foreground);
+        cursor: pointer;
+        font-size: 0.85em;
     }
 
     .toolbar button:hover:not(:disabled) {
-        background: var(--vscode-button-hoverBackground);
+        background: var(--vscode-toolbar-hoverBackground);
     }
 
-    .toolbar button:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
-
-    .toolbar button.active {
-        background: var(--vscode-button-background);
-        color: var(--vscode-button-foreground);
+    .toolbar button:focus-visible {
         outline: 1px solid var(--vscode-focusBorder);
     }
 
+    .toolbar button:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+
+    .toolbar button.active {
+        background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground));
+    }
+
     .nav-info {
-        font-size: 0.9em;
-        min-width: 60px;
-        text-align: center;
-    }
-
-    .zoom-info {
         font-size: 0.85em;
-        min-width: 45px;
+        min-width: 3em;
         text-align: center;
+        color: var(--vscode-descriptionForeground);
     }
-
 </style>

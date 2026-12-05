@@ -61,10 +61,10 @@
           "icon": "resources/variables-icon.svg"
         }
       ],
-      "activitybar": [
+      "secondarySidebar": [
         {
-          "id": "krarkode-activity-bar",
-          "title": "Krarkode Variables",
+          "id": "krarkode-session",
+          "title": "R Session",
           "icon": "resources/variables-icon.svg"
         }
       ]
@@ -79,12 +79,30 @@
           "when": "config.krarkode.ark.console.ui != terminal"
         }
       ],
-      "krarkode-activity-bar": [
+      "krarkode-session": [
         {
           "id": "krarkodeVariables",
+          "initialSize": 1,
           "name": "Variables",
           "type": "webview",
           "icon": "resources/variables-icon.svg"
+        },
+        {
+          "id": "krarkodePlots",
+          "initialSize": 2,
+          "name": "Plots",
+          "type": "webview",
+          "icon": "$(graph)",
+          "when": "config.krarkode.plot.viewColumn == SideBar"
+        },
+        {
+          "id": "krarkodeViewer",
+          "initialSize": 1,
+          "name": "Viewer",
+          "type": "webview",
+          "icon": "$(preview)",
+          "visibility": "collapsed",
+          "when": "config.krarkode.html.viewColumn == SideBar"
         }
       ]
     },
@@ -199,8 +217,9 @@
         },
         "krarkode.plot.viewColumn": {
           "type": "string",
-          "default": "Two",
+          "default": "SideBar",
           "enum": [
+            "SideBar",
             "Active",
             "Beside",
             "One",
@@ -209,7 +228,7 @@
             "Disable"
           ],
           "scope": "window",
-          "markdownDescription": "Where to show plots, or disable plot display."
+          "markdownDescription": "Where to show plots: `SideBar`, the Plots view in the R Session side bar (as in Positron); an editor column; or `Disable`."
         },
         "krarkode.plot.maxHistory": {
           "type": "number",
@@ -219,8 +238,9 @@
         },
         "krarkode.html.viewColumn": {
           "type": "string",
-          "default": "Two",
+          "default": "SideBar",
           "enum": [
+            "SideBar",
             "Active",
             "Beside",
             "One",
@@ -228,7 +248,13 @@
             "Three"
           ],
           "scope": "window",
-          "markdownDescription": "Where to show HTML viewer panels."
+          "markdownDescription": "Where to show HTML output (htmlwidgets, reports): `SideBar`, the Viewer view in the R Session side bar; or an editor column."
+        },
+        "krarkode.session.showSideBar": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Open the R Session side bar (Variables, Plots, Viewer) when an Ark session starts."
         },
         "krarkode.source.encoding": {
           "type": "string",

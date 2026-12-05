@@ -63,6 +63,20 @@ export function activate(context: vscode.ExtensionContext): void {
     plotManager = new PlotManager(plotBackend);
     context.subscriptions.push(plotManager);
 
+    // The R Session side bar's Plots and Viewer views (krarkode.*.viewColumn = SideBar).
+    const plotsSlot = plotManager.createSideBarSlot('krarkodePlots');
+    const viewerSlot = htmlViewer.createSideBarSlot('krarkodeViewer');
+    context.subscriptions.push(
+        plotsSlot,
+        viewerSlot,
+        vscode.window.registerWebviewViewProvider(plotsSlot.viewId, plotsSlot, {
+            webviewOptions: { retainContextWhenHidden: true },
+        }),
+        vscode.window.registerWebviewViewProvider(viewerSlot.viewId, viewerSlot, {
+            webviewOptions: { retainContextWhenHidden: true },
+        }),
+    );
+
     // Register serializer so VS Code restores the plot panel on reload
     context.subscriptions.push(
         vscode.window.registerWebviewPanelSerializer('arkPlotManager', {
@@ -163,6 +177,21 @@ export function activate(context: vscode.ExtensionContext): void {
         consoleView,
     );
     sessionManager.setConsoleView(consoleView);
+    sessionManager.setSessionViewsRevealer(async () => {
+        if (util.config().get<boolean>('krarkode.session.showSideBar') === false) {
+            return;
+        }
+        // Creates the views (VS Code can only create a view by focusing it), so that
+        // later plots and HTML show in them without moving focus; Variables ends up shown.
+        const views = [
+            ...(viewerSlot.isCreated || util.config().get<string>('krarkode.html.viewColumn') !== 'SideBar' ? [] : [viewerSlot.viewId]),
+            ...(plotsSlot.isCreated || util.config().get<string>('krarkode.plot.viewColumn') !== 'SideBar' ? [] : [plotsSlot.viewId]),
+            VariablesManager.viewType,
+        ];
+        for (const id of views) {
+            await vscode.commands.executeCommand(`${id}.focus`);
+        }
+    });
     const manager = sessionManager;
     codeExecutor.setConsoleRunner((entry, text) => manager.runInConsole(entry, text));
 

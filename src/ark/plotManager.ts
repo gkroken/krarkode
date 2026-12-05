@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { panelSurface, SideBarSlot, WebviewSurface } from './webviewSurface';
 import { getExtensionContext } from '../context';
 import type { PlotRenderResult } from './arkCommBackend';
 import * as util from '../util';
@@ -33,7 +34,9 @@ export interface DynamicPlotSource {
 }
 
 export class PlotManager implements vscode.Disposable {
-    private panel: vscode.WebviewPanel | undefined;
+    /** Where the plots show: an editor tab, or the Plots view in the side bar. */
+    private panel: WebviewSurface | undefined;
+    private sideBar: SideBarSlot | undefined;
     private readonly plots: PlotEntry[] = [];
     private currentIndex = -1;
     private currentZoom = 100;
@@ -247,10 +250,10 @@ export class PlotManager implements vscode.Disposable {
             this.loadSessionPlots();
         }
 
-        if (this.plots.length === 0 && this.panel) {
+        if (this.plots.length === 0 && this.panel?.kind === 'panel') {
             // No plots for this session — close the panel entirely
             this.outputChannel.appendLine('No plots for new session; closing panel');
-            this.panel.dispose();
+            this.panel.close();
         } else {
             this.renderWebview();
         }
@@ -422,7 +425,9 @@ export class PlotManager implements vscode.Disposable {
             this.saveTimeout = undefined;
             this.savePlotHistorySync();
         }
-        this.panel?.dispose();
+        if (this.panel?.kind === 'panel') {
+            this.panel.close();
+        }
         this.panel = undefined;
         if (this.renderTimeout) {
             clearTimeout(this.renderTimeout);
@@ -440,7 +445,7 @@ export class PlotManager implements vscode.Disposable {
      * history file during construction.
      */
     public restorePanel(panel: vscode.WebviewPanel): void {
-        if (this.panel) {
+        if (this.panel || this.useSideBar()) {
             panel.dispose();
             return;
         }
@@ -450,7 +455,7 @@ export class PlotManager implements vscode.Disposable {
                 vscode.Uri.joinPath(getExtensionContext().extensionUri, 'dist', 'html', 'plotViewer'),
             ],
         };
-        this.initPanel(panel);
+        this.initPanel(panelSurface(panel));
         this.outputChannel.appendLine(
             `Restored plot panel from serializer (${this.plots.length} plots loaded)`,
         );
@@ -459,6 +464,17 @@ export class PlotManager implements vscode.Disposable {
     private showPanel(): void {
         const configured = util.config().get<string>('krarkode.plot.viewColumn');
         if (configured === 'Disable') {
+            return;
+        }
+
+        if (this.useSideBar()) {
+            if (this.panel) {
+                this.panel.reveal();
+                this.updateWebviewState();
+            } else {
+                // VS Code creates the view; its surface arrives through attachSideBar's callback.
+                void this.sideBar!.open();
+            }
             return;
         }
 
@@ -477,23 +493,50 @@ export class PlotManager implements vscode.Disposable {
                     ],
                 },
             );
-            this.initPanel(panel);
+            this.initPanel(panelSurface(panel));
         }
 
         // Only use configured viewColumn for initial creation;
         // don't override user's manual panel placement
-        this.panel!.reveal(undefined, true);
+        this.panel!.reveal();
         this.updateWebviewState();
     }
 
-    /** Wire up event handlers and render HTML for the given panel. */
-    private initPanel(panel: vscode.WebviewPanel): void {
+    /** krarkode.plot.viewColumn = SideBar (the default): plots in the side bar's Plots view. */
+    private useSideBar(): boolean {
+        return this.sideBar !== undefined && util.config().get<string>('krarkode.plot.viewColumn') === 'SideBar';
+    }
+
+    /** The side bar's Plots view; when VS Code creates it, it becomes where plots show. */
+    public createSideBarSlot(viewId: string): SideBarSlot {
+        this.sideBar = new SideBarSlot(
+            viewId,
+            {
+                enableScripts: true,
+                localResourceRoots: [
+                    vscode.Uri.joinPath(getExtensionContext().extensionUri, 'dist', 'html', 'plotViewer'),
+                ],
+            },
+            (surface) => {
+                if (this.panel?.kind === 'panel') {
+                    this.panel.close();
+                }
+                this.initPanel(surface);
+            },
+        );
+        return this.sideBar;
+    }
+
+    /** Wire up event handlers and render HTML for the given surface. */
+    private initPanel(panel: WebviewSurface): void {
         this.panel = panel;
         this.webviewReady = false;
 
-        this.panel.onDidDispose(() => {
-            this.panel = undefined;
-            this.webviewReady = false;
+        panel.onDidDispose(() => {
+            if (this.panel === panel) {
+                this.panel = undefined;
+                this.webviewReady = false;
+            }
         });
 
         this.panel.webview.onDidReceiveMessage(
@@ -618,7 +661,10 @@ export class PlotManager implements vscode.Disposable {
 
         // Svelte injects component styles at runtime (css: 'injected'),
         // so 'unsafe-inline' is required for style-src.
-        const csp = `default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';`;
+        const styleUri = webview.asWebviewUri(
+            vscode.Uri.joinPath(getExtensionContext().extensionUri, 'dist', 'html', 'plotViewer', 'plotViewer.css'),
+        );
+        const csp = `default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource} data:; script-src 'nonce-${nonce}';`;
 
         return `<!DOCTYPE html>
 <html lang="en">
@@ -626,6 +672,7 @@ export class PlotManager implements vscode.Disposable {
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy" content="${csp}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link href="${styleUri}" rel="stylesheet">
     <title>Ark Plots</title>
 </head>
 <body>

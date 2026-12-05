@@ -34,3 +34,9 @@ pull requests. The rest is Atelier's own.
 - **Running code with no session starts one**, named "R", or in Atelier after the
   saved workspace of a suspended session (`src/atelier.ts`).
 - Ark's log level defaults to `warn`, so requests don't print lines into the console.
+- **An R Session side bar** on the right, like Positron's: Variables, Plots and Viewer
+  (htmlwidgets and other HTML output), opened when a session starts. Plots and HTML
+  show there without taking focus. `krarkode.plot.viewColumn` / `krarkode.html.viewColumn`
+  set to an editor column bring back editor tabs; `krarkode.session.showSideBar` = false
+  leaves the side bar closed.
+- Ark logs to `ark.log` in the session's folder, not into R's console output.
