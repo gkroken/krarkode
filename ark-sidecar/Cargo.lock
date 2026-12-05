@@ -1529,6 +1529,7 @@ dependencies = [
  "base64",
  "chrono",
  "clap",
+ "crossterm",
  "dirs",
  "gethostname",
  "lsp-types",

@@ -81,6 +81,12 @@ pub(crate) enum Command {
         /// Path to the R binary (displayed in startup banner)
         #[arg(long)]
         r_binary_path: Option<String>,
+
+        /// Unix socket where the extension answers the kernel's front-end requests
+        /// (`rpc_request` on the stdin channel: rstudioapi calls such as
+        /// documentSaveAll or askForPassword). Without it they get an error reply.
+        #[arg(long)]
+        ui_rpc_socket: Option<String>,
     },
 }
 

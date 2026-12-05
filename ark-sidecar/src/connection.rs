@@ -119,16 +119,54 @@ pub(crate) async fn create_shell_connection(
     connection_info: &ConnectionInfo,
     session_id: &str,
 ) -> Result<runtimelib::ClientShellConnection> {
+    create_shell_connection_as(connection_info, session_id, &new_peer_identity()).await
+}
+
+/// A fresh ZeroMQ peer identity for a client socket.
+pub(crate) fn new_peer_identity() -> String {
+    format!("sidecar-{}", Uuid::new_v4())
+}
+
+/// A shell socket with the given peer identity. The kernel sends its stdin requests
+/// (input_request, rpc_request) for an execute_request to the identity that sent it,
+/// so a client that answers them connects its stdin socket with the same identity
+/// (`create_stdin_connection_as`).
+pub(crate) async fn create_shell_connection_as(
+    connection_info: &ConnectionInfo,
+    session_id: &str,
+    identity: &str,
+) -> Result<runtimelib::ClientShellConnection> {
     let mut options = SocketOptions::default();
-    let identity = PeerIdentity::from_str(&format!("sidecar-{}", Uuid::new_v4()))
-        .context("Failed to create peer identity")?;
-    options.peer_identity(identity);
+    options.peer_identity(
+        PeerIdentity::from_str(identity).context("Failed to create peer identity")?,
+    );
 
     let mut socket = DealerSocket::with_options(options);
     socket
         .connect(&connection_info.shell_url())
         .await
         .context("Failed to connect shell socket")?;
+
+    Ok(Connection::new(socket, &connection_info.key, session_id))
+}
+
+/// The stdin socket, with the same peer identity as the shell socket whose
+/// execute_requests it answers for.
+pub(crate) async fn create_stdin_connection_as(
+    connection_info: &ConnectionInfo,
+    session_id: &str,
+    identity: &str,
+) -> Result<runtimelib::ClientStdinConnection> {
+    let mut options = SocketOptions::default();
+    options.peer_identity(
+        PeerIdentity::from_str(identity).context("Failed to create stdin peer identity")?,
+    );
+
+    let mut socket = DealerSocket::with_options(options);
+    socket
+        .connect(&connection_info.stdin_url())
+        .await
+        .context("Failed to connect stdin socket")?;
 
     Ok(Connection::new(socket, &connection_info.key, session_id))
 }

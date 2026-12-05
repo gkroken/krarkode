@@ -21,6 +21,7 @@ use tracing::{debug, error, info};
 use super::completer::LspCompleter;
 use super::highlighter::RHighlighter;
 use super::history::create_history;
+use super::input::{read_input, InputOutcome};
 use super::kernel_loop::ConsoleRequest;
 use super::output::{kernel_disconnect_message, ConsoleUiEvent};
 use super::r_parser::parse_r;
@@ -47,6 +48,15 @@ enum ExecutionUiAction {
     Print(String),
     ExecutionDone,
     Exit(String),
+    Input { prompt: String, password: bool },
+    Ignore,
+}
+
+/// How waiting for an execution ended.
+enum ExecutionEnd {
+    Done,
+    Exit(String),
+    ChannelClosed,
 }
 
 /// The R console prompt.
@@ -190,6 +200,60 @@ fn classify_execution_event(event: ConsoleUiEvent) -> ExecutionUiAction {
         ConsoleUiEvent::Output(text) => ExecutionUiAction::Print(text),
         ConsoleUiEvent::ExecutionDone => ExecutionUiAction::ExecutionDone,
         ConsoleUiEvent::KernelDisconnected(message) => ExecutionUiAction::Exit(message),
+        ConsoleUiEvent::InputRequest { prompt, password } => ExecutionUiAction::Input { prompt, password },
+        // Ended already (the prompt it belonged to returned on its own).
+        ConsoleUiEvent::InputCancelled => ExecutionUiAction::Ignore,
+    }
+}
+
+/// Prints the execution's output until it ends, answering the kernel's prompts
+/// (input_request) on the way.
+fn wait_for_execution(
+    shared_ui_rx: &SharedUiReceiver,
+    request_tx: &tokio::sync::mpsc::Sender<ConsoleRequest>,
+    interrupt_tx: &tokio::sync::mpsc::Sender<()>,
+) -> ExecutionEnd {
+    let mut deferred: Option<ConsoleUiEvent> = None;
+    loop {
+        let event = match deferred.take() {
+            Some(event) => event,
+            None => match recv_ui_event(shared_ui_rx) {
+                Ok(event) => event,
+                Err(_) => return ExecutionEnd::ChannelClosed,
+            },
+        };
+        match classify_execution_event(event) {
+            ExecutionUiAction::Print(text) => print!("{}", text),
+            ExecutionUiAction::ExecutionDone => return ExecutionEnd::Done,
+            ExecutionUiAction::Exit(message) => return ExecutionEnd::Exit(message),
+            ExecutionUiAction::Ignore => {}
+            ExecutionUiAction::Input { prompt, password } => {
+                let _ = std::io::stdout().flush();
+                let outcome = read_input(
+                    &prompt,
+                    password,
+                    || match try_recv_ui_event(shared_ui_rx) {
+                        Ok(event) => Some(event),
+                        Err(std_mpsc::TryRecvError::Empty) => None,
+                        Err(std_mpsc::TryRecvError::Disconnected) => {
+                            Some(ConsoleUiEvent::KernelDisconnected(kernel_disconnect_message()))
+                        }
+                    },
+                    || {
+                        let _ = interrupt_tx.blocking_send(());
+                    },
+                );
+                match outcome {
+                    InputOutcome::Answer(line) => {
+                        if request_tx.blocking_send(ConsoleRequest::InputReply(line)).is_err() {
+                            return ExecutionEnd::ChannelClosed;
+                        }
+                    }
+                    InputOutcome::Cancelled => {}
+                    InputOutcome::Event(event) => deferred = Some(event),
+                }
+            }
+        }
     }
 }
 
@@ -199,7 +263,10 @@ fn drain_idle_actions(shared_ui_rx: &SharedUiReceiver) -> Vec<IdleUiAction> {
     loop {
         match try_recv_ui_event(shared_ui_rx) {
             Ok(ConsoleUiEvent::Output(text)) => actions.push(IdleUiAction::Print(text)),
-            Ok(ConsoleUiEvent::ExecutionDone) => {}
+            // Prompts come only while code runs; nothing to answer at the prompt.
+            Ok(ConsoleUiEvent::ExecutionDone)
+            | Ok(ConsoleUiEvent::InputRequest { .. })
+            | Ok(ConsoleUiEvent::InputCancelled) => {}
             Ok(ConsoleUiEvent::KernelDisconnected(message)) => {
                 debug!("Console idle: received KernelDisconnected, triggering immediate exit");
                 actions.push(IdleUiAction::Exit(message));
@@ -227,6 +294,7 @@ pub(crate) fn run_reedline_loop(
     runtime_handle: tokio::runtime::Handle,
     r_version: Option<String>,
     r_binary_path: Option<String>,
+    interrupt_tx: tokio::sync::mpsc::Sender<()>,
 ) {
     let _panic_hook_lock = DISCONNECT_PANIC_HOOK_LOCK.lock().expect("panic hook mutex poisoned");
     let previous_hook = Arc::new(std::panic::take_hook());
@@ -246,6 +314,7 @@ pub(crate) fn run_reedline_loop(
             runtime_handle,
             r_version,
             r_binary_path,
+            interrupt_tx,
         );
     }));
 
@@ -271,6 +340,7 @@ fn run_reedline_loop_inner(
     runtime_handle: tokio::runtime::Handle,
     r_version: Option<String>,
     r_binary_path: Option<String>,
+    interrupt_tx: tokio::sync::mpsc::Sender<()>,
 ) {
     debug!("Console reedline_loop: building editor");
 
@@ -381,20 +451,14 @@ fn run_reedline_loop_inner(
                         }
 
                         // Drain remaining output before exiting
-                        loop {
-                            match recv_ui_event(&shared_ui_rx) {
-                                Ok(event) => match classify_execution_event(event) {
-                                    ExecutionUiAction::Print(text) => print!("{}", text),
-                                    ExecutionUiAction::ExecutionDone => break,
-                                    ExecutionUiAction::Exit(message) => {
-                                        print_dimmed_message(&message);
-                                        break 'console;
-                                    }
-                                },
-                                Err(_) => {
-                                    debug!("Console reedline_loop: ui event channel closed during quit drain");
-                                    break;
-                                }
+                        match wait_for_execution(&shared_ui_rx, &request_tx, &interrupt_tx) {
+                            ExecutionEnd::Done => {}
+                            ExecutionEnd::Exit(message) => {
+                                print_dimmed_message(&message);
+                                break 'console;
+                            }
+                            ExecutionEnd::ChannelClosed => {
+                                debug!("Console reedline_loop: ui event channel closed during quit drain");
                             }
                         }
                         break;
@@ -412,22 +476,17 @@ fn run_reedline_loop_inner(
                     break;
                 }
 
-                // Real-time output loop: receive and print output until execution completes
-                loop {
-                    match recv_ui_event(&shared_ui_rx) {
-                        Ok(event) => match classify_execution_event(event) {
-                            ExecutionUiAction::Print(text) => print!("{}", text),
-                            ExecutionUiAction::ExecutionDone => break,
-                            ExecutionUiAction::Exit(message) => {
-                                print_dimmed_message(&message);
-                                break 'console;
-                            }
-                        },
-                        Err(_) => {
-                            debug!("Console reedline_loop: ui event channel closed");
-                            let _ = request_tx.blocking_send(ConsoleRequest::Exit);
-                            return;
-                        }
+                // Real-time output loop: print output (and answer prompts) until execution completes
+                match wait_for_execution(&shared_ui_rx, &request_tx, &interrupt_tx) {
+                    ExecutionEnd::Done => {}
+                    ExecutionEnd::Exit(message) => {
+                        print_dimmed_message(&message);
+                        break 'console;
+                    }
+                    ExecutionEnd::ChannelClosed => {
+                        debug!("Console reedline_loop: ui event channel closed");
+                        let _ = request_tx.blocking_send(ConsoleRequest::Exit);
+                        return;
                     }
                 }
             }

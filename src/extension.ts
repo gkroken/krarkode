@@ -18,6 +18,8 @@ import { getLogger, LogCategory } from './logging/logger';
 import { runDoctor } from './doctor';
 import { ConfigurationWatcher } from './configurationWatcher';
 import { invalidateRBinaryCache } from './rBinaryResolver';
+import { UiRpcServer } from './ark/uiRpcServer';
+import { VscodeUiHost } from './ark/vscodeUiHost';
 
 let sessionManager: ArkSessionManager | undefined;
 let languageService: ArkLanguageService | undefined;
@@ -150,6 +152,27 @@ export function activate(context: vscode.ExtensionContext): void {
 
     codeExecutor = new CodeExecutor(() => languageService?.getClient());
     codeExecutor.registerCommands(context);
+
+    // The kernel's front-end requests (rstudioapi calls that wait for an answer), which
+    // consoles pass on over a socket: without an answer R would wait forever.
+    const uiHost = new VscodeUiHost({
+        runCode: async (code) => codeExecutor?.runCode(code),
+        focusConsole: async () => sessionManager?.focusActiveConsole(),
+    });
+    context.subscriptions.push(uiHost);
+    const uiRpcLog = (message: string) => getLogger().log('runtime', LogCategory.Session, 'warn', message);
+    sessionManager.setUiRpcSocket(
+        UiRpcServer.start(uiHost, uiRpcLog).then(
+            (server) => {
+                context.subscriptions.push(server);
+                return server.socketPath;
+            },
+            (err) => {
+                uiRpcLog(`UI RPC server failed to start: ${err}`);
+                return undefined;
+            },
+        ),
+    );
 
     // Register restart command unconditionally; it checks languageService at call time
     context.subscriptions.push(

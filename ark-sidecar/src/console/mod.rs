@@ -1,10 +1,12 @@
 mod completer;
 mod highlighter;
 mod history;
+mod input;
 mod kernel_loop;
 mod output;
 mod r_parser;
 mod reedline_loop;
+mod ui_rpc;
 mod validator;
 
 use std::sync::Arc;
@@ -35,8 +37,21 @@ pub(crate) async fn run_console(
     connection_info: &ConnectionInfo,
     session_id: &str,
     r_binary_path: Option<&str>,
+    ui_rpc_socket: Option<&str>,
 ) -> Result<()> {
     info!(mode = "console", "Sidecar: starting console mode");
+
+    // Where the extension answers the kernel's front-end requests (ui_rpc.rs).
+    let ui_rpc = match ui_rpc_socket {
+        Some(path) => match ui_rpc::UiRpcClient::connect(path).await {
+            Ok(client) => Some(client),
+            Err(err) => {
+                warn!(error = ?err, "Console: no UI RPC connection; front-end requests get an error reply");
+                None
+            }
+        },
+        None => None,
+    };
 
     // --- Single shared iopub connection ---
     // Create once and reuse across LSP init, R version query, and the main kernel loop.
@@ -85,6 +100,8 @@ pub(crate) async fn run_console(
     debug!("Console: SIGINT handler registered");
 
     let (interrupt_tx, interrupt_rx) = tokio::sync::mpsc::channel::<()>(4);
+    // Ctrl+C while the console reads a prompt's answer (raw mode: no SIGINT).
+    let input_interrupt_tx = interrupt_tx.clone();
     tokio::spawn(async move {
         loop {
             sigint.recv().await;
@@ -117,6 +134,7 @@ pub(crate) async fn run_console(
             runtime_handle,
             r_version,
             r_binary_path_owned,
+            input_interrupt_tx,
         );
     });
 
@@ -130,6 +148,7 @@ pub(crate) async fn run_console(
         ui_event_tx,
         control,
         interrupt_rx,
+        ui_rpc,
     )
     .await;
 

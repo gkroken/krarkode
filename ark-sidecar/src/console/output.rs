@@ -15,6 +15,11 @@ pub(crate) enum ConsoleUiEvent {
     ExecutionDone,
     /// The kernel is no longer reachable and the console should exit.
     KernelDisconnected(String),
+    /// The kernel asks for a line of input (`readline()`, `menu()`, a password
+    /// prompt); the answer goes back as `ConsoleRequest::InputReply`.
+    InputRequest { prompt: String, password: bool },
+    /// The kernel no longer waits for that input (interrupted, or done).
+    InputCancelled,
 }
 
 const DISCONNECT_MESSAGE: &str = "Lost connection to the Ark kernel. Closing console.\n\

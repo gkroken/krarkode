@@ -307,6 +307,11 @@ export class CodeExecutor implements vscode.Disposable {
         await this.runTextInArk(selectionInfo.selectedText);
     }
 
+    /** Runs code in the active session's console (the kernel's execute_code request). */
+    async runCode(text: string): Promise<void> {
+        await this.runTextInArk(text);
+    }
+
     /**
      * Run text in the Ark session via the active terminal.
      */

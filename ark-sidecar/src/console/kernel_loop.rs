@@ -11,11 +11,14 @@ use std::time::Duration;
 use tracing::{debug, error, warn};
 
 use runtimelib::{
-    ClientControlConnection, ClientIoPubConnection,
-    ExecuteRequest, ExecutionState, InterruptRequest, JupyterMessage, JupyterMessageContent,
+    ClientControlConnection, ClientIoPubConnection, ExecuteRequest, ExecutionState, InputReply,
+    InterruptRequest, JupyterMessage, JupyterMessageContent, ReplyStatus, UnknownMessage,
 };
+use serde_json::Value;
 
-use crate::connection::create_shell_connection;
+use crate::connection::{create_shell_connection_as, create_stdin_connection_as, new_peer_identity};
+
+use super::ui_rpc::{rpc_error, UiRpcClient, METHOD_NOT_FOUND};
 use crate::heartbeat::{spawn_heartbeat_monitor, stop_heartbeat_monitor};
 
 use super::output::{format_iopub_content, kernel_disconnect_message, ConsoleUiEvent};
@@ -30,6 +33,24 @@ pub(crate) enum ConsoleRequest {
     ExecuteAndExit(String),
     /// Exit the console.
     Exit,
+    /// The user's answer to the kernel's pending input_request.
+    InputReply(String),
+}
+
+/// What the console should do with the kernel's stdin requests that it can't answer
+/// itself. Kept out of the loop so it can be tested.
+pub(crate) fn rpc_unavailable_reply(method: &str) -> Value {
+    rpc_error(
+        METHOD_NOT_FOUND,
+        &format!("The front end can't answer `{method}`: the console has no connection to the extension"),
+    )
+}
+
+/// An execute_request that lets the kernel ask for input on the stdin channel.
+fn console_execute_request(code: String) -> ExecuteRequest {
+    let mut request = ExecuteRequest::new(code);
+    request.allow_stdin = true;
+    request
 }
 
 /// Run the async kernel event loop.
@@ -46,12 +67,27 @@ pub(crate) async fn run_kernel_loop(
     ui_event_tx: std_mpsc::Sender<ConsoleUiEvent>,
     mut control: ClientControlConnection,
     mut interrupt_rx: tokio::sync::mpsc::Receiver<()>,
+    ui_rpc: Option<UiRpcClient>,
 ) -> Result<()> {
     debug!("Console kernel_loop: connecting to kernel");
 
-    let mut shell = create_shell_connection(connection_info, session_id)
+    // The kernel sends stdin requests to the identity that sent the execute_request,
+    // so shell and stdin share one.
+    let identity = new_peer_identity();
+    let mut shell = create_shell_connection_as(connection_info, session_id, &identity)
         .await
         .context("Failed to connect shell")?;
+    let mut stdin = create_stdin_connection_as(connection_info, session_id, &identity)
+        .await
+        .context("Failed to connect stdin")?;
+
+    // The kernel's pending stdin request, if any. Kernel and front end take turns on
+    // stdin: one request, one reply. A reply sent after the kernel stopped waiting
+    // (an interrupt) would be taken as the answer to its next request, so replies go
+    // only while the request is still pending.
+    let mut pending_input: Option<JupyterMessage> = None;
+    let mut pending_rpc: Option<JupyterMessage> = None;
+    let (rpc_done_tx, mut rpc_done_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Value)>();
 
     let (mut heartbeat_disconnect_rx, heartbeat_handle) =
         spawn_heartbeat_monitor(connection_info.clone());
@@ -77,7 +113,7 @@ pub(crate) async fn run_kernel_loop(
                             tokio::time::Instant::now() + EXIT_AFTER_EXEC_TIMEOUT,
                         );
                         debug!(code_len = code.len(), exit_after = true, "Console kernel_loop: execute-and-exit request");
-                        let execute_request = ExecuteRequest::new(code);
+                        let execute_request = console_execute_request(code);
                         let message = JupyterMessage::new(execute_request, None);
                         let msg_id = message.header.msg_id.clone();
                         current_exec_msg_id = Some(msg_id);
@@ -100,7 +136,7 @@ pub(crate) async fn run_kernel_loop(
                     }
                     Some(ConsoleRequest::Execute(code)) => {
                         debug!(code_len = code.len(), "Console kernel_loop: execute request");
-                        let execute_request = ExecuteRequest::new(code);
+                        let execute_request = console_execute_request(code);
                         let message = JupyterMessage::new(execute_request, None);
                         let msg_id = message.header.msg_id.clone();
                         current_exec_msg_id = Some(msg_id);
@@ -120,9 +156,82 @@ pub(crate) async fn run_kernel_loop(
                             let _ = ui_event_tx.send(ConsoleUiEvent::ExecutionDone);
                         }
                     }
+                    Some(ConsoleRequest::InputReply(value)) => {
+                        let Some(request) = pending_input.take() else {
+                            debug!("Console kernel_loop: dropped input reply (the kernel no longer waits)");
+                            continue;
+                        };
+                        let reply = InputReply { value, status: ReplyStatus::Ok, error: None };
+                        if let Err(err) = stdin.send(reply.as_child_of(&request)).await {
+                            warn!(error = ?err, "Console kernel_loop: failed to send input_reply");
+                        }
+                    }
                     Some(ConsoleRequest::Exit) | None => {
                         debug!("Console kernel_loop: exit requested");
                         break;
+                    }
+                }
+            }
+
+            // Requests from the kernel on the stdin channel
+            stdin_result = stdin.read() => {
+                match stdin_result {
+                    Ok(message) => match &message.content {
+                        JupyterMessageContent::InputRequest(request) => {
+                            debug!(password = request.password, "Console kernel_loop: input_request");
+                            let _ = ui_event_tx.send(ConsoleUiEvent::InputRequest {
+                                prompt: request.prompt.clone(),
+                                password: request.password,
+                            });
+                            pending_input = Some(message);
+                        }
+                        JupyterMessageContent::UnknownMessage(unknown) if unknown.msg_type == "rpc_request" => {
+                            let method = unknown.content.get("method").and_then(Value::as_str).unwrap_or("").to_string();
+                            let params = unknown.content.get("params").cloned().unwrap_or(Value::Null);
+                            debug!(method = %method, "Console kernel_loop: rpc_request");
+                            let msg_id = message.header.msg_id.clone();
+                            pending_rpc = Some(message);
+                            match &ui_rpc {
+                                Some(client) => {
+                                    let answer = client.call(&method, params);
+                                    let done_tx = rpc_done_tx.clone();
+                                    tokio::spawn(async move {
+                                        let content = answer.await.unwrap_or_else(|_| {
+                                            rpc_error(super::ui_rpc::INTERNAL_ERROR, "The request to the extension was dropped")
+                                        });
+                                        let _ = done_tx.send((msg_id, content));
+                                    });
+                                }
+                                None => {
+                                    let _ = rpc_done_tx.send((msg_id, rpc_unavailable_reply(&method)));
+                                }
+                            }
+                        }
+                        other => {
+                            debug!(msg_type = %other.message_type(), "Console kernel_loop: ignoring stdin message");
+                        }
+                    },
+                    Err(err) => {
+                        warn!(error = ?err, "Console kernel_loop: stdin read error");
+                        if handle_transport_disconnect(&ui_event_tx, "stdin read failed", &err, current_exec_msg_id.is_some()) {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // The extension's answer to a front-end request
+            Some((msg_id, content)) = rpc_done_rx.recv() => {
+                match pending_rpc.take() {
+                    Some(request) if request.header.msg_id == msg_id => {
+                        let reply = UnknownMessage { msg_type: "rpc_reply".to_string(), content };
+                        if let Err(err) = stdin.send(reply.as_child_of(&request)).await {
+                            warn!(error = ?err, "Console kernel_loop: failed to send rpc_reply");
+                        }
+                    }
+                    other => {
+                        debug!("Console kernel_loop: dropped an rpc answer (the kernel no longer waits)");
+                        pending_rpc = other;
                     }
                 }
             }
@@ -149,6 +258,11 @@ pub(crate) async fn run_kernel_loop(
                     let _ = ui_event_tx.send(ConsoleUiEvent::ExecutionDone);
                     break;
                 }
+                // The kernel stops waiting for stdin when interrupted.
+                if pending_input.take().is_some() {
+                    let _ = ui_event_tx.send(ConsoleUiEvent::InputCancelled);
+                }
+                pending_rpc = None;
                 if current_exec_msg_id.is_some() {
                     debug!("Console kernel_loop: sending InterruptRequest to kernel");
                     let interrupt = InterruptRequest {};
@@ -193,6 +307,10 @@ pub(crate) async fn run_kernel_loop(
                             if is_our_exec && status.execution_state == ExecutionState::Idle {
                                 debug!("Console kernel_loop: execution idle");
                                 current_exec_msg_id = None;
+                                if pending_input.take().is_some() {
+                                    let _ = ui_event_tx.send(ConsoleUiEvent::InputCancelled);
+                                }
+                                pending_rpc = None;
                                 let _ = ui_event_tx.send(ConsoleUiEvent::ExecutionDone);
                                 if exit_after_exec {
                                     debug!("Console kernel_loop: exit_after_exec set, breaking");

@@ -55,6 +55,7 @@ function renderShellTemplate(template: string, values: Record<string, string>): 
 export class ArkSessionManager {
     private readonly outputChannel = getLogger().createChannel('runtime', LogCategory.Session);
     private readonly statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    private uiRpcSocket: Promise<string | undefined> = Promise.resolve(undefined);
     private onActiveSessionChanged?: (entry: ArkSessionEntry | undefined) => void;
     private onBeforeSessionStop?: () => void;
     private kernelStatus: ArkKernelStatus | undefined;
@@ -898,6 +899,18 @@ export class ArkSessionManager {
         void vscode.window.showInformationMessage(`Stopped Ark session "${entry.name}".`);
     }
 
+    /** Where consoles pass on the kernel's front-end requests (uiRpcServer.ts). */
+    setUiRpcSocket(socketPath: Promise<string | undefined>): void {
+        this.uiRpcSocket = socketPath;
+    }
+
+    /** Shows the active session's console (the kernel's "focus console" command). */
+    async focusActiveConsole(): Promise<void> {
+        const name = sessionRegistry.getActiveSessionName();
+        const terminal = vscode.window.terminals.find((t) => t.name === `Ark Console: ${name}` && t.exitStatus === undefined);
+        terminal?.show(false);
+    }
+
     private async openConsoleForEntry(entry: ArkSessionEntry): Promise<void> {
         const terminal = this.getActiveTerminalOrCreate(`Ark Console: ${entry.name}`);
         const consoleTemplate = this.getConsoleCommandTemplate();
@@ -905,6 +918,10 @@ export class ArkSessionManager {
         let command = renderTemplate(consoleTemplate, { sidecarPath, connectionFile: entry.connectionFilePath });
         if (entry.rBinaryPath) {
             command += ` --r-binary-path ${shellEscape(entry.rBinaryPath)}`;
+        }
+        const uiRpcSocket = await this.uiRpcSocket;
+        if (uiRpcSocket) {
+            command += ` --ui-rpc-socket ${shellEscape(uiRpcSocket)}`;
         }
         const sidecarRustLog = formatSidecarRustLog(getArkLogLevel());
         if (sidecarRustLog) {
