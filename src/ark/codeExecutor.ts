@@ -173,14 +173,6 @@ export class CodeExecutor implements vscode.Disposable {
     /**
      * Run selected text or current line, then move cursor to next line.
      */
-    /** Runs code given by another extension, starting a session if there is none. */
-    public async runCode(code: string): Promise<void> {
-        if (code.trim() === '') {
-            return;
-        }
-        await this.runTextInArk(code);
-    }
-
     public async runSelection(): Promise<void> {
         await this.runSelectionInArk(true);
     }
@@ -327,8 +319,14 @@ export class CodeExecutor implements vscode.Disposable {
         await this.runTextInArk(selectionInfo.selectedText);
     }
 
-    /** Runs code in the active session's console (the kernel's execute_code request). */
+    /**
+     * Runs code in the active session's console, starting a session if there is none:
+     * the kernel's execute_code request, and code other extensions pass (Quarto cells).
+     */
     async runCode(text: string): Promise<void> {
+        if (text.trim() === '') {
+            return;
+        }
         await this.runTextInArk(text);
     }
 
