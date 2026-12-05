@@ -67,9 +67,15 @@ export class VscodeUiHost implements UiHost, vscode.Disposable {
         value?: string;
         password: boolean;
         timeoutMs?: number;
+        signal?: AbortSignal;
     }): Promise<string | undefined> {
         const cancel = new vscode.CancellationTokenSource();
         const timer = options.timeoutMs ? setTimeout(() => cancel.cancel(), options.timeoutMs) : undefined;
+        const onAbort = () => cancel.cancel();
+        options.signal?.addEventListener('abort', onAbort);
+        if (options.signal?.aborted) {
+            cancel.cancel();
+        }
         try {
             return await vscode.window.showInputBox(
                 {
@@ -85,6 +91,7 @@ export class VscodeUiHost implements UiHost, vscode.Disposable {
             if (timer) {
                 clearTimeout(timer);
             }
+            options.signal?.removeEventListener('abort', onAbort);
             cancel.dispose();
         }
     }

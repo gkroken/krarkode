@@ -108,6 +108,43 @@ describe('answerUiRpcLine', () => {
 });
 
 describe('UiRpcServer', () => {
+    test('a {"cancel": id} line closes that request\'s input box', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-rpc-cancel-'));
+        let signal: AbortSignal | undefined;
+        const host = fakeHost({
+            inputBox: vi.fn(
+                (options: { signal?: AbortSignal }) =>
+                    new Promise<string | undefined>((resolve) => {
+                        signal = options.signal;
+                        options.signal?.addEventListener('abort', () => resolve(undefined));
+                    }),
+            ),
+        });
+        const server = await UiRpcServer.start(host, () => {}, dir);
+        try {
+            const reply = await new Promise<string>((resolve, reject) => {
+                const socket = net.connect(server.socketPath);
+                socket.setEncoding('utf8');
+                let data = '';
+                socket.on('data', (chunk: string) => {
+                    data += chunk;
+                    if (data.includes('\n')) {
+                        socket.end();
+                        resolve(data.trim());
+                    }
+                });
+                socket.on('error', reject);
+                socket.write('{"id":7,"method":"ask_for_password","params":{"prompt":"Pw"}}\n');
+                setTimeout(() => socket.write('{"cancel":7}\n'), 50);
+            });
+            expect(signal?.aborted).toBe(true);
+            expect(JSON.parse(reply)).toEqual({ id: 7, result: null });
+        } finally {
+            server.dispose();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test('answers requests on its socket, line by line', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-rpc-'));
         const server = await UiRpcServer.start(fakeHost({ workspaceFolder: () => '/w' }), () => {}, dir);

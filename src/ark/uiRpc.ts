@@ -66,7 +66,15 @@ export interface UiHost {
     runCommand(id: string): Promise<void>;
     focusConsole(): Promise<void>;
     /** undefined when the user cancels. */
-    inputBox(options: { title?: string; prompt: string; value?: string; password: boolean; timeoutMs?: number }): Promise<string | undefined>;
+    /** signal: aborted when R stops waiting (an interrupt); the box closes. */
+    inputBox(options: {
+        title?: string;
+        prompt: string;
+        value?: string;
+        password: boolean;
+        timeoutMs?: number;
+        signal?: AbortSignal;
+    }): Promise<string | undefined>;
     question(title: string, message: string, ok: string, cancel: string): Promise<boolean>;
     dialog(title: string, message: string): Promise<void>;
     newDocument(contents: string, languageId: string): Promise<void>;
@@ -104,7 +112,7 @@ function ranges(value: unknown): Range[] {
 }
 
 /** The result for one request, or a UiRpcError. */
-export async function handleUiRpc(method: string, rawParams: unknown, host: UiHost): Promise<unknown> {
+export async function handleUiRpc(method: string, rawParams: unknown, host: UiHost, signal?: AbortSignal): Promise<unknown> {
     const params = (typeof rawParams === 'object' && rawParams !== null ? rawParams : {}) as Record<string, unknown>;
     switch (method) {
         case 'execute_command': {
@@ -124,7 +132,7 @@ export async function handleUiRpc(method: string, rawParams: unknown, host: UiHo
             return null;
         }
         case 'ask_for_password':
-            return (await host.inputBox({ prompt: str(params, 'prompt', 'Password'), password: true })) ?? null;
+            return (await host.inputBox({ prompt: str(params, 'prompt', 'Password'), password: true, signal })) ?? null;
         case 'show_prompt': {
             const timeout = typeof params.timeout === 'number' && params.timeout > 0 ? params.timeout * 1000 : undefined;
             return (
@@ -134,6 +142,7 @@ export async function handleUiRpc(method: string, rawParams: unknown, host: UiHo
                     value: str(params, 'default', ''),
                     password: false,
                     timeoutMs: timeout,
+                    signal,
                 })) ?? null
             );
         }
@@ -178,7 +187,7 @@ export async function handleUiRpc(method: string, rawParams: unknown, host: UiHo
 }
 
 /** The reply line for one request line, as the console expects it. */
-export async function answerUiRpcLine(line: string, host: UiHost): Promise<string | undefined> {
+export async function answerUiRpcLine(line: string, host: UiHost, signal?: AbortSignal): Promise<string | undefined> {
     let request: { id?: unknown; method?: unknown; params?: unknown };
     try {
         request = JSON.parse(line);
@@ -189,7 +198,7 @@ export async function answerUiRpcLine(line: string, host: UiHost): Promise<strin
         return undefined;
     }
     try {
-        const result = await handleUiRpc(request.method, request.params, host);
+        const result = await handleUiRpc(request.method, request.params, host, signal);
         return JSON.stringify({ id: request.id, result: result ?? null });
     } catch (err) {
         const code = err instanceof UiRpcError ? err.code : RPC_INTERNAL_ERROR;

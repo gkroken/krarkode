@@ -1,7 +1,9 @@
 /**
  * The Unix socket where consoles pass on the kernel's front-end requests
  * (`vscode-r-ark-sidecar console --ui-rpc-socket <path>`, ark-sidecar's ui_rpc.rs):
- * one JSON request per line in, one JSON reply per line out (uiRpc.ts).
+ * one JSON request per line in, one JSON reply per line out (uiRpc.ts). A line
+ * {"cancel": id} says R no longer waits for request id (an interrupt): its input box
+ * closes.
  *
  * The socket lives in a directory only this user can enter, so only this user's
  * processes can connect. The newest server names its socket in `current` there: a
@@ -16,6 +18,25 @@ import { answerUiRpcLine, UiHost } from './uiRpc';
 
 /** ark-sidecar's ui_rpc.rs CURRENT_FILE. */
 export const CURRENT_FILE = 'current';
+
+/** The id in a {"cancel": id} line, else undefined. */
+export function cancelOf(line: string): number | undefined {
+    try {
+        const message = JSON.parse(line);
+        return typeof message?.cancel === 'number' ? message.cancel : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function idOf(line: string): number | undefined {
+    try {
+        const message = JSON.parse(line);
+        return typeof message?.id === 'number' ? message.id : undefined;
+    } catch {
+        return undefined;
+    }
+}
 
 export class UiRpcServer {
     private readonly server: net.Server;
@@ -72,14 +93,29 @@ export class UiRpcServer {
         this.sockets.add(socket);
         socket.setEncoding('utf8');
         let buffered = '';
+        // This connection's requests still being answered, to cancel.
+        const running = new Map<number, AbortController>();
         socket.on('data', (chunk: string) => {
             buffered += chunk;
             let newline: number;
             while ((newline = buffered.indexOf('\n')) >= 0) {
                 const line = buffered.slice(0, newline);
                 buffered = buffered.slice(newline + 1);
+                const cancelId = cancelOf(line);
+                if (cancelId !== undefined) {
+                    running.get(cancelId)?.abort();
+                    continue;
+                }
+                const id = idOf(line);
+                const controller = new AbortController();
+                if (id !== undefined) {
+                    running.set(id, controller);
+                }
                 // Requests are answered as they complete; the console matches by id.
-                void answerUiRpcLine(line, this.host).then((reply) => {
+                void answerUiRpcLine(line, this.host, controller.signal).then((reply) => {
+                    if (id !== undefined && running.get(id) === controller) {
+                        running.delete(id);
+                    }
                     if (reply !== undefined && !socket.destroyed) {
                         socket.write(reply + '\n');
                     } else if (reply === undefined) {
@@ -88,7 +124,14 @@ export class UiRpcServer {
                 });
             }
         });
-        socket.on('close', () => this.sockets.delete(socket));
+        socket.on('close', () => {
+            this.sockets.delete(socket);
+            // The console has gone: nobody waits for these answers.
+            for (const controller of running.values()) {
+                controller.abort();
+            }
+            running.clear();
+        });
         socket.on('error', (err) => this.log(`UI RPC: connection error: ${err.message}`));
     }
 
