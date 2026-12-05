@@ -102,8 +102,13 @@ fn has_image(content: &[MediaType]) -> bool {
 fn format_error(error: &runtimelib::ErrorOutput) -> String {
     let mut output = String::new();
 
-    // Error header
-    let header = format!("Error in {}: {}\n", error.ename, error.evalue);
+    // Error header. Ark leaves ename empty and puts R's whole message, starting
+    // "Error:", in evalue: print that as R would, not as "Error in : Error: ...".
+    let header = if error.ename.is_empty() {
+        format!("{}\n", error.evalue.trim_end())
+    } else {
+        format!("Error in {}: {}\n", error.ename, error.evalue)
+    };
     output.push_str(&Color::Red.bold().paint(header).to_string());
 
     // Traceback lines
@@ -154,5 +159,17 @@ mod tests {
         let text = result.unwrap();
         assert!(text.contains("simpleError"));
         assert!(text.contains("oops"));
+    }
+
+    #[test]
+    fn error_without_a_name_prints_rs_message_as_is() {
+        let error = runtimelib::ErrorOutput {
+            ename: String::new(),
+            evalue: "Error:\n! boom".to_string(),
+            traceback: vec![],
+        };
+        let text = format_iopub_content(&JupyterMessageContent::ErrorOutput(error)).unwrap();
+        assert!(text.contains("Error:\n! boom"));
+        assert!(!text.contains("Error in"));
     }
 }
