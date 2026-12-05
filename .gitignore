@@ -158,3 +158,5 @@ vite.config.ts.timestamp-*
 .logs/
 .pnpm-store/
 *.vsix
+__pycache__/
+*.pyc

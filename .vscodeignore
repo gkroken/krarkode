@@ -72,3 +72,4 @@ Thumbs.db
 .logs/**
 atelier/**
 resources/python/test_*.py
+**/__pycache__/**
