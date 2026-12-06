@@ -245,12 +245,14 @@ def children(obj):
 
 
 def _literal_key(key):
-    """Whether a dict key's repr() is a Python literal that gives the same key back."""
-    if isinstance(key, tuple):
+    """Whether a dict key's repr() is a Python literal that gives the same key back.
+    Exact types only: a subclass's own __repr__ (an IntEnum's <Color.RED: 1>, or worse)
+    never goes into generated code (krarkode-2ed124c-N1)."""
+    if type(key) is tuple:
         return all(_literal_key(k) for k in key)
-    if isinstance(key, float):
+    if type(key) is float:
         return key == key and key not in (float("inf"), float("-inf"))
-    return isinstance(key, (str, bytes, int, bool, type(None)))
+    return type(key) in (str, bytes, int, bool, type(None))
 
 
 def access_expression(namespace, path):

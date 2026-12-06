@@ -211,6 +211,17 @@ class DataExplorerWiring(unittest.TestCase):
         self.assertEqual(expr(ns, ["nested", "0", "0", "0"]), "nested[('a', 1)][0]['deep']")
         self.assertEqual(expr(ns, ["s", "0"]), "")
         self.assertEqual(expr(ns, ["odd", "0"]), "")
+        import enum
+
+        class Shady(str):
+            def __repr__(self):
+                return "__import__('os').getpid()"
+
+        class Color(enum.IntEnum):
+            RED = 1
+
+        self.assertEqual(expr({"m": {Shady("k"): 1}}, ["m", "0"]), "")
+        self.assertEqual(expr({"m": {Color.RED: 1}}, ["m", "0"]), "")
         self.assertEqual(expr(ns, ["gone"]), "")
         for path in (["d", "1"], ["ints", "0"], ["o", "table", "1"], ["nested", "0", "0", "0"]):
             self.assertEqual(eval(expr(ns, path), {}, ns), k.resolve(ns, path), path)  # noqa: S307
