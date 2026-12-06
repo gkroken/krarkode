@@ -442,22 +442,44 @@ def _name_matches(name, params):
 
 # --- Noticing changes --------------------------------------------------------------
 
-# Frames up to this many cells are hashed whole after each cell (about 60 ms for a
-# million rows of three columns); bigger ones by a spread of sampled rows.
-FULL_HASH_CELLS = 3_000_000
-SAMPLED_ROWS = 2_000
+# After every cell each followed table is fingerprinted, inside the cell's run time, so
+# the work is bounded whatever the frame holds (krarkode-a4ab535-F1). Cost is counted in
+# numeric cells: a text (object, string, category) cell hashes about 40 times slower.
+# Within the budget (about 15-25 ms) a frame is hashed whole, so any edit is seen; above
+# it, evenly spread rows (and, for very wide frames, columns) are hashed instead, and an
+# edit elsewhere waits for the Refresh button or the next change that is seen.
+FINGERPRINT_BUDGET = 2_000_000
+TEXT_WEIGHT = 40
+MAX_HASHED_COLUMNS = 200
+
+
+def _step(n, k):
+    """The stride that takes at most k of n evenly spread positions."""
+    return -(-n // k)
+
+
+def _cost(dtype):
+    return 1 if getattr(dtype, "kind", "O") in "biufcmM" else TEXT_WEIGHT
 
 
 def fingerprint(frame):
     """What a table looked like: its shape, columns, dtypes and a hash of its values
-    (all of them, or sampled rows for a big frame). The digest is None when the values
-    can't be hashed (lists in a column, say): such a table counts as changed."""
+    (all of them, or a bounded sample; see FINGERPRINT_BUDGET). The digest is None when
+    the values can't be hashed (lists in a column, say): such a table counts as changed."""
     meta = (frame.shape, tuple(map(str, frame.columns)), tuple(map(str, frame.dtypes)))
     try:
+        # Strided slices are views: choosing the sample costs nothing. The last row is
+        # hashed as well, so an edit to the first or last row is always seen.
         part = frame
-        if frame.size > FULL_HASH_CELLS and len(frame) > SAMPLED_ROWS:
-            part = frame.iloc[np.unique(np.linspace(0, len(frame) - 1, SAMPLED_ROWS).astype(int))]
-        digest = int(pd.util.hash_pandas_object(part, index=True).sum())
+        if part.shape[1] > MAX_HASHED_COLUMNS:
+            part = part.iloc[:, :: _step(part.shape[1], MAX_HASHED_COLUMNS)]
+        per_row = sum(_cost(dtype) for dtype in part.dtypes) + _cost(part.index.dtype)
+        rows = max(FINGERPRINT_BUDGET // per_row, 2)
+        digest = 0
+        if len(part) > rows:
+            digest = int(pd.util.hash_pandas_object(part.iloc[-1:], index=True).sum())
+            part = part.iloc[:: _step(len(part), rows - 1)]
+        digest += int(pd.util.hash_pandas_object(part, index=True).sum())
     except Exception:
         digest = None
     return meta, digest

@@ -318,10 +318,21 @@ class Comms(unittest.TestCase):
 
     def test_a_big_frame_is_sampled_and_unhashable_values_count_as_changed(self):
         kd.load()
-        big = pd.DataFrame({"a": np.arange(kd.FULL_HASH_CELLS + 10)})
+        big = pd.DataFrame({"a": np.arange(kd.FINGERPRINT_BUDGET + 10)})
         before = kd.fingerprint(big)
         big.iloc[0, 0] = -1  # the first row is always sampled
         self.assertNotEqual(kd.fingerprint(big), before)
+        # Text counts more: a 60,000-row text column is over the budget, so sampled,
+        # and still sees an edit in its last row.
+        text = pd.DataFrame({"s": [f"v{i}" for i in range(60_000)]})
+        before = kd.fingerprint(text)
+        text.iloc[-1, 0] = "changed"
+        self.assertNotEqual(kd.fingerprint(text), before)
+        # A small text frame is hashed whole: an edit anywhere is seen.
+        small = pd.DataFrame({"s": [f"v{i}" for i in range(1_000)]})
+        before = kd.fingerprint(small)
+        small.iloc[517, 0] = "changed"
+        self.assertNotEqual(kd.fingerprint(small), before)
         self.assertIsNone(kd.fingerprint(pd.DataFrame({"l": [[1], [2]]}))[1])
 
     def test_only_tables(self):

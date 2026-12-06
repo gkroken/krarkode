@@ -80,5 +80,7 @@ pull requests. The rest is Atelier's own.
   frequency tables, export. `resources/python/krarkode_data.py` answers Ark's
   `positron.dataExplorer` comm for pandas (replies shaped like Ark's, captured from it),
   follows the variable after each cell (edits in place, new columns), and closes when
-  the variable goes. It imports pandas only once a table is opened. Not yet: polars,
+  the variable goes. To keep cells fast, a big table (over about 2 million numbers, or
+  50,000 text values) is checked for in-place edits by evenly spread sample rows: an
+  edit between them shows at the next change seen, or with the panel's Refresh. It imports pandas only once a table is opened. Not yet: polars,
   and "Code" (convert to code) for Python.
