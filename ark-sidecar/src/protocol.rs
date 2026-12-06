@@ -44,6 +44,14 @@ pub(crate) enum SidecarEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         data: Option<Value>,
     },
+    /// A connection the kernel opened (Positron's connections comm, "positron.connection": Ark opens one per
+    /// connection registered with its connectionObserver).
+    ConnectionsCommOpen {
+        comm_id: String,
+        target_name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        data: Option<Value>,
+    },
     CommMsg {
         comm_id: String,
         data: Value,

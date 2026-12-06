@@ -661,8 +661,6 @@ dependencies = [
 [[package]]
 name = "jupyter-protocol"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e3070ed16d5582cfee6b2b770e5fe115936ea63199ea36c6915e97c4f79c01f"
 dependencies = [
  "async-trait",
  "bytes",

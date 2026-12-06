@@ -129,3 +129,17 @@ pull requests. The rest is Atelier's own.
   a table of that library is opened. **Code** turns the view's filters and sorting into
   code for the table's own library (pandas or polars; R's is Ark's dplyr), which gives
   the same rows: the tests run it. Not yet: lazy frames (`LazyFrame`, collect first).
+- **A Connections pane** in the Session side bar (`src/connections`,
+  `resources/scripts/connections.R`), like Positron's and RStudio's, that needs nothing
+  from the code that connects. After each command R runs, the session looks for database
+  connections in the global environment (any DBI connection, and pool), so a connection
+  made inside a function and returned (`con <- connect_shop()`) shows by itself, named
+  after its variable. Its schemas, tables and views, and a table's columns with their
+  types, open on demand; for PostgreSQL and Oracle from the catalog (only schemas the
+  user may use, Oracle's own schemas left out), for others through DBI. Preview opens a
+  table's first 1000 rows in the Data Explorer; a table's dplyr code or `SELECT` can be
+  copied. `dbDisconnect()`, `rm()` or reassigning the variable takes it out of the pane,
+  and Disconnect in the pane disconnects it in R. A window reload shows the session's
+  connections again. odbc connections register themselves, as in Positron.
+
+  ![Running a function that returns a connection: it shows in Connections, opens to a table's columns, and Preview opens the table in the Data Explorer](media/connections.gif)

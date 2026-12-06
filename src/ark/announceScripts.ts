@@ -1,4 +1,5 @@
 import serializerR from '../../resources/scripts/json-serializer.R?raw';
+import connectionsR from '../../resources/scripts/connections.R?raw';
 
 function indentLines(lines: readonly string[], prefix = '  '): string[] {
     return lines.map((line) => (line.length > 0 ? `${prefix}${line}` : line));
@@ -61,6 +62,8 @@ export function buildArkStartupScript(sessionName: string, announceFile: string)
             ...buildAnnouncePayloadLines(`.krarkode_session_name`, `.krarkode_connection_file`),
         ]),
         `})`,
+        // Every open database connection in the Connections pane (after each command).
+        connectionsR,
     ].join('\n');
 }
 

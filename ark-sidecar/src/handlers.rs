@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Context, Result};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use uuid::Uuid;
@@ -8,8 +8,8 @@ use uuid::Uuid;
 use tracing::{debug, error, info, warn};
 
 use runtimelib::{
-    create_client_iopub_connection, CommClose, CommId, CommMsg, CommOpen, ExecuteRequest,
-    ExecutionState, JupyterMessage, JupyterMessageContent, KernelInfoRequest,
+    create_client_iopub_connection, CommClose, CommId, CommInfoRequest, CommMsg, CommOpen,
+    ExecuteRequest, ExecutionState, JupyterMessage, JupyterMessageContent, KernelInfoRequest,
 };
 
 use crate::heartbeat::{spawn_heartbeat_monitor, stop_heartbeat_monitor};
@@ -21,8 +21,8 @@ use crate::connection::{
 use crate::logging::LogReloadHandle;
 use crate::protocol::{emit_event, SidecarEvent};
 use crate::types::{
-    DATA_EXPLORER_COMM_TARGET, HELP_COMM_TARGET, PLOT_COMM_TARGET, UI_COMM_TARGET,
-    VARIABLES_COMM_TARGET,
+    CONNECTIONS_COMM_TARGET, DATA_EXPLORER_COMM_TARGET, HELP_COMM_TARGET, PLOT_COMM_TARGET,
+    UI_COMM_TARGET, VARIABLES_COMM_TARGET,
 };
 
 const LOG_RELOAD_COMMAND: &str = "reload_log_level";
@@ -139,9 +139,25 @@ pub(crate) async fn run_plot_watcher(
     });
     info!(comm_id = %data_explorer_comm_id, "Sidecar: sent data explorer comm_open");
 
+    // The connections the kernel already has open (a reattach: another session picked,
+    // a window reload): Ark opened their comms before this sidecar listened. The reply
+    // is read in the loop below, which announces each as if just opened; the extension
+    // then asks each for its metadata.
+    let comm_info = JupyterMessage::new(
+        CommInfoRequest {
+            target_name: Some(CONNECTIONS_COMM_TARGET.to_string()),
+        },
+        None,
+    );
+    if let Err(e) = shell.send(comm_info).await {
+        warn!(error = %e, "Sidecar: failed to ask for open connections");
+    }
+
     let stdin = tokio::io::stdin();
     let mut reader = BufReader::new(stdin).lines();
     let mut pending_comm_ids: HashMap<String, String> = HashMap::new();
+    // The connection comms seen open: their comm_close is passed on (see close_event).
+    let mut connection_comms: HashSet<String> = HashSet::new();
 
     // Heartbeat monitor: detect kernel death so the sidecar exits
     // instead of hanging forever on iopub.read() (ZMQ PUB/SUB never
@@ -324,6 +340,13 @@ pub(crate) async fn run_plot_watcher(
                                 target_name: comm_open.target_name.clone(),
                                 data: Some(Value::Object(comm_open.data.clone())),
                             })
+                        } else if comm_open.target_name == CONNECTIONS_COMM_TARGET {
+                            connection_comms.insert(comm_open.comm_id.0.clone());
+                            Some(SidecarEvent::ConnectionsCommOpen {
+                                comm_id: comm_open.comm_id.0.clone(),
+                                target_name: comm_open.target_name.clone(),
+                                data: Some(Value::Object(comm_open.data.clone())),
+                            })
                         } else {
                             None
                         }
@@ -360,9 +383,7 @@ pub(crate) async fn run_plot_watcher(
                         }
                     }
                     JupyterMessageContent::CommClose(comm_close) => {
-                        Some(SidecarEvent::CommClose {
-                            comm_id: comm_close.comm_id.0.clone(),
-                        })
+                        close_event(&comm_close.comm_id.0, comm_close.data.is_empty(), &mut connection_comms)
                     }
                     JupyterMessageContent::Status(status) => {
                         let state = match status.execution_state {
@@ -385,6 +406,14 @@ pub(crate) async fn run_plot_watcher(
             }
             shell_msg = shell.read() => {
                 if let Ok(message) = shell_msg {
+                    if let JupyterMessageContent::CommInfoReply(reply) = &message.content {
+                        for event in connections_from_comm_info(&reply.comms) {
+                            if let SidecarEvent::ConnectionsCommOpen { comm_id, .. } = &event {
+                                connection_comms.insert(comm_id.clone());
+                            }
+                            emit_event(event);
+                        }
+                    }
                     // Handle shell replies. Specifically look for CommMsg replies (Variables list, etc.)
                     if let JupyterMessageContent::CommMsg(comm_msg) = &message.content {
                         debug!(comm_id = %comm_msg.comm_id.0, data = ?comm_msg.data, "Shell comm_msg");
@@ -459,6 +488,44 @@ pub(crate) async fn run_check(
 
     emit_event(SidecarEvent::Alive);
     Ok(())
+}
+
+/// The event for a comm_close from the kernel. Ark sends comm_close without data, which
+/// didn't parse before jupyter-protocol was patched (vendor/jupyter-protocol), so such
+/// closes never reached the extension; they still don't, except for connection comms
+/// (the Connections pane must drop a connection R closed). Plots keep their old
+/// behaviour: Ark closing a plot's comm doesn't take it out of the Plots history.
+fn close_event(
+    comm_id: &str,
+    no_data: bool,
+    connection_comms: &mut HashSet<String>,
+) -> Option<SidecarEvent> {
+    if connection_comms.remove(comm_id) || !no_data {
+        Some(SidecarEvent::CommClose {
+            comm_id: comm_id.to_string(),
+        })
+    } else {
+        debug!(comm_id = %comm_id, "Ignoring comm_close without data");
+        None
+    }
+}
+
+/// The open connection comms in a comm_info reply, as comm_open events without data
+/// (the extension asks each for its metadata), sorted by comm id for a stable order.
+fn connections_from_comm_info(comms: &HashMap<CommId, runtimelib::CommInfo>) -> Vec<SidecarEvent> {
+    let mut ids: Vec<&String> = comms
+        .iter()
+        .filter(|(_, info)| info.target_name == CONNECTIONS_COMM_TARGET)
+        .map(|(id, _)| &id.0)
+        .collect();
+    ids.sort();
+    ids.into_iter()
+        .map(|id| SidecarEvent::ConnectionsCommOpen {
+            comm_id: id.clone(),
+            target_name: CONNECTIONS_COMM_TARGET.to_string(),
+            data: None,
+        })
+        .collect()
 }
 
 fn extract_request_id(data: &Map<String, Value>) -> Option<String> {
@@ -536,8 +603,68 @@ fn is_comm_close_missing_data<E: std::fmt::Debug>(err: &E) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::extract_png_data;
-    use runtimelib::{Media, MediaType};
+    use super::{close_event, connections_from_comm_info, extract_png_data};
+    use crate::protocol::SidecarEvent;
+    use crate::types::{CONNECTIONS_COMM_TARGET, VARIABLES_COMM_TARGET};
+    use runtimelib::JupyterMessageContent;
+    use runtimelib::{CommId, Media, MediaType};
+    use std::collections::HashMap;
+    use std::collections::HashSet;
+
+    #[test]
+    fn comm_close_passes_on_connection_comms_and_closes_with_data() {
+        let mut connections: HashSet<String> = ["c1".to_string()].into_iter().collect();
+        // A connection comm, as Ark closes it (no data): passed on, once.
+        assert!(
+            matches!(close_event("c1", true, &mut connections), Some(SidecarEvent::CommClose { comm_id }) if comm_id == "c1")
+        );
+        assert!(close_event("c1", true, &mut connections).is_none());
+        // A plot comm closed by Ark (no data): ignored, as before the patch.
+        assert!(close_event("plot", true, &mut connections).is_none());
+        // A close with data (other kernels): passed on, as before.
+        assert!(close_event("other", false, &mut connections).is_some());
+    }
+
+    #[test]
+    fn ark_comm_close_without_data_parses() {
+        let content = serde_json::json!({ "comm_id": "abc" });
+        match JupyterMessageContent::from_type_and_content("comm_close", content) {
+            Ok(JupyterMessageContent::CommClose(close)) => {
+                assert_eq!(close.comm_id.0, "abc");
+                assert!(close.data.is_empty());
+            }
+            other => panic!("comm_close without data: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn comm_info_announces_only_connection_comms() {
+        let mut comms = HashMap::new();
+        for (id, target) in [
+            ("b", CONNECTIONS_COMM_TARGET),
+            ("v", VARIABLES_COMM_TARGET),
+            ("a", CONNECTIONS_COMM_TARGET),
+        ] {
+            comms.insert(
+                CommId(id.to_string()),
+                runtimelib::CommInfo {
+                    target_name: target.to_string(),
+                },
+            );
+        }
+        let events = connections_from_comm_info(&comms);
+        let ids: Vec<String> = events
+            .iter()
+            .map(|e| match e {
+                SidecarEvent::ConnectionsCommOpen { comm_id, data, .. } => {
+                    assert!(data.is_none());
+                    comm_id.clone()
+                }
+                _ => panic!("not a connections comm_open"),
+            })
+            .collect();
+        assert_eq!(ids, vec!["a".to_string(), "b".to_string()]);
+    }
 
     #[test]
     fn extract_png_data_returns_png() {

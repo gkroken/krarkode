@@ -84,6 +84,43 @@
           "command": "krarkode.viewer.openInEditor",
           "when": "view == krarkodeViewer",
           "group": "navigation"
+        },
+        {
+          "command": "krarkode.connections.refresh",
+          "when": "view == krarkodeConnections",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "krarkode.connections.preview",
+          "when": "view == krarkodeConnections && viewItem == krarkodeConnectionData",
+          "group": "inline"
+        },
+        {
+          "command": "krarkode.connections.preview",
+          "when": "view == krarkodeConnections && viewItem == krarkodeConnectionData",
+          "group": "1_view@1"
+        },
+        {
+          "command": "krarkode.connections.copyCode",
+          "when": "view == krarkodeConnections && viewItem == krarkodeConnectionData",
+          "group": "2_copy@1"
+        },
+        {
+          "command": "krarkode.connections.copySql",
+          "when": "view == krarkodeConnections && viewItem == krarkodeConnectionData",
+          "group": "2_copy@2"
+        },
+        {
+          "command": "krarkode.connections.disconnect",
+          "when": "view == krarkodeConnections && viewItem == krarkodeConnection",
+          "group": "inline"
+        },
+        {
+          "command": "krarkode.connections.disconnect",
+          "when": "view == krarkodeConnections && viewItem == krarkodeConnection",
+          "group": "1_connection@1"
         }
       ]
     },
@@ -104,6 +141,13 @@
           "name": "Variables",
           "type": "webview",
           "icon": "resources/variables-icon.svg"
+        },
+        {
+          "id": "krarkodeConnections",
+          "initialSize": 1,
+          "name": "Connections",
+          "icon": "$(database)",
+          "when": "krarkode.connections.any"
         },
         {
           "id": "krarkodePlots",
@@ -417,6 +461,34 @@
       }
     },
     "commands": [
+      {
+        "command": "krarkode.connections.refresh",
+        "title": "Refresh Connections",
+        "category": "Krarkode",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "krarkode.connections.preview",
+        "title": "Preview Data",
+        "category": "Krarkode",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "krarkode.connections.copyCode",
+        "title": "Copy dbplyr Code",
+        "category": "Krarkode"
+      },
+      {
+        "command": "krarkode.connections.copySql",
+        "title": "Copy SELECT Statement",
+        "category": "Krarkode"
+      },
+      {
+        "command": "krarkode.connections.disconnect",
+        "title": "Disconnect",
+        "category": "Krarkode",
+        "icon": "$(debug-disconnect)"
+      },
       {
         "command": "krarkode.createArkSession",
         "title": "Create Ark Session",

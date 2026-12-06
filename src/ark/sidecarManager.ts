@@ -75,6 +75,9 @@ export class ArkSidecarManager implements vscode.Disposable {
     private readonly _onDidOpenDataExplorerComm = new vscode.EventEmitter<{ commId: string; data: unknown }>();
     public readonly onDidOpenDataExplorerComm = this._onDidOpenDataExplorerComm.event;
 
+    private readonly _onDidOpenConnectionsComm = new vscode.EventEmitter<{ commId: string; data: unknown }>();
+    public readonly onDidOpenConnectionsComm = this._onDidOpenConnectionsComm.event;
+
     private readonly _onDidShowHelp = new vscode.EventEmitter<{ content: string; kind: string; focus: boolean }>();
     public readonly onDidShowHelp = this._onDidShowHelp.event;
 
@@ -227,6 +230,7 @@ export class ArkSidecarManager implements vscode.Disposable {
         this._onDidOpenHelpComm.dispose();
         this._onDidOpenVariablesComm.dispose();
         this._onDidOpenDataExplorerComm.dispose();
+        this._onDidOpenConnectionsComm.dispose();
         this._onDidDetectKernelDeath.dispose();
     }
 
@@ -446,6 +450,13 @@ export class ArkSidecarManager implements vscode.Disposable {
         if (msg.event === 'data_explorer_comm_open') {
             if (msg.comm_id) {
                 this._onDidOpenDataExplorerComm.fire({ commId: msg.comm_id, data: msg.data });
+            }
+            return;
+        }
+
+        if (msg.event === 'connections_comm_open') {
+            if (msg.comm_id) {
+                this._onDidOpenConnectionsComm.fire({ commId: msg.comm_id, data: msg.data });
             }
             return;
         }
@@ -688,6 +699,7 @@ const SIDECAR_EVENTS = new Set<SidecarEvent['event']>([
     'show_help',
     'variables_comm_open',
     'data_explorer_comm_open',
+    'connections_comm_open',
     'kernel_status',
 ]);
 

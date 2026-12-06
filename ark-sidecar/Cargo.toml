@@ -25,3 +25,8 @@ tree-sitter-r = { git = "https://github.com/r-lib/tree-sitter-r", rev = "95aff09
 uuid = { version = "1.7", features = ["v4"] }
 lsp-types = "0.97"
 zeromq = "0.5.0-pre"
+
+# jupyter-protocol 0.11.0 (runtimelib's), with comm_close's `data` optional so Ark's
+# comm_close messages parse; see vendor/jupyter-protocol/VENDORED.md.
+[patch.crates-io]
+jupyter-protocol = { path = "vendor/jupyter-protocol" }

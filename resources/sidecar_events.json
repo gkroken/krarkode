@@ -165,6 +165,27 @@
       }
     },
     {
+      "title": "ConnectionsCommOpenEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "comm_id", "target_name"],
+      "properties": {
+        "event": {
+          "const": "connections_comm_open"
+        },
+        "comm_id": {
+          "type": "string"
+        },
+        "target_name": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    {
       "title": "CommMsgEvent",
       "type": "object",
       "additionalProperties": false,

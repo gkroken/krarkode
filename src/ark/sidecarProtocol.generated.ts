@@ -59,6 +59,13 @@ export interface DataExplorerCommOpenEvent {
     data?: Record<string, unknown>;
 }
 
+export interface ConnectionsCommOpenEvent {
+    event: 'connections_comm_open';
+    comm_id: string;
+    target_name: string;
+    data?: Record<string, unknown>;
+}
+
 export interface CommMsgEvent {
     event: 'comm_msg';
     comm_id: string;
@@ -100,4 +107,4 @@ export interface UpdateDisplayDataEvent {
     display_id?: string | null;
 }
 
-export type SidecarEvent = LspPortEvent | ErrorEvent | KernelStatusEvent | AliveEvent | CommOpenEvent | UiCommOpenEvent | HelpCommOpenEvent | VariablesCommOpenEvent | DataExplorerCommOpenEvent | CommMsgEvent | CommCloseEvent | ShowHtmlFileEvent | ShowUrlEvent | ShowHelpEvent | DisplayDataEvent | UpdateDisplayDataEvent;
+export type SidecarEvent = LspPortEvent | ErrorEvent | KernelStatusEvent | AliveEvent | CommOpenEvent | UiCommOpenEvent | HelpCommOpenEvent | VariablesCommOpenEvent | DataExplorerCommOpenEvent | ConnectionsCommOpenEvent | CommMsgEvent | CommCloseEvent | ShowHtmlFileEvent | ShowUrlEvent | ShowHelpEvent | DisplayDataEvent | UpdateDisplayDataEvent;

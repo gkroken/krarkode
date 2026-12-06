@@ -14,6 +14,7 @@ export enum LogCategory {
     Help = 'help',
     DataExplorer = 'data-explorer',
     Variables = 'variables',
+    Connections = 'connections',
     Exec = 'exec',
     Html = 'html',
     PlotComm = 'plot-comm',

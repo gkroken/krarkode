@@ -119,5 +119,8 @@ pub(crate) const UI_COMM_TARGET: &str = "positron.ui";
 pub(crate) const HELP_COMM_TARGET: &str = "positron.help";
 pub(crate) const VARIABLES_COMM_TARGET: &str = "positron.variables";
 pub(crate) const DATA_EXPLORER_COMM_TARGET: &str = "positron.dataExplorer";
+// Ark names its connection comms "positron.connection" (r_connection.rs), though the
+// protocol file is connections_comm.
+pub(crate) const CONNECTIONS_COMM_TARGET: &str = "positron.connection";
 pub(crate) const DEFAULT_TIMEOUT_MS: u64 = 15000;
 pub(crate) const SUPPORTED_SIGNATURE_SCHEME: &str = "hmac-sha256";

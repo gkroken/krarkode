@@ -10,6 +10,8 @@ import { PlotManager } from './ark/plotManager';
 import { HelpService } from './help/helpService';
 import { HelpManager } from './help/helpManager';
 import { VariablesService } from './variables/variablesService';
+import { ConnectionsService } from './connections/connectionsService';
+import { registerConnectionsView } from './connections/connectionsTree';
 import { VariablesManager } from './variables/variablesManager';
 import { DataExplorerManager } from './dataExplorer/dataExplorerManager';
 import * as util from './util';
@@ -129,6 +131,12 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(variablesService);
     context.subscriptions.push(variablesManager);
     context.subscriptions.push(vscode.window.registerWebviewViewProvider(VariablesManager.viewType, variablesManager));
+
+    // Connections: every open database connection in R (resources/scripts/connections.R
+    // registers them), browsed through Ark's connections comm.
+    const connectionsLog = getLogger().createChannel('ui', LogCategory.Connections);
+    const connectionsService = new ConnectionsService(sidecarManager, (m) => connectionsLog.appendLine(m));
+    context.subscriptions.push(connectionsService, ...registerConnectionsView(connectionsService));
 
     sessionManager = new ArkSessionManager();
     sessionManager.registerCommands(context);
