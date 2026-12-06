@@ -3,6 +3,7 @@
         open = false,
         codePreview = $bindable(''),
         codeSyntax = $bindable('pandas'),
+        syntaxes = null,
         codeModalEl = $bindable<HTMLDivElement | undefined>(),
         onClose,
         onConvert,
@@ -11,6 +12,7 @@
         open?: boolean;
         codePreview?: string;
         codeSyntax?: string;
+        syntaxes?: string[] | null;
         codeModalEl?: HTMLDivElement | undefined;
         onClose?: () => void;
         onConvert?: (data: { syntax: string }) => void;
@@ -18,6 +20,16 @@
     } = $props();
 
     let modalContentEl: HTMLDivElement | undefined = $state();
+
+    const SYNTAX_LABELS: Record<string, string> = {
+        pandas: 'Python (pandas)',
+        polars: 'Python (polars)',
+        dplyr: 'R (dplyr)',
+        'data.table': 'R (data.table)',
+        base: 'R (base)',
+    };
+    // The backend's syntaxes when it names them, else every one we know.
+    const offered = $derived(syntaxes ?? Object.keys(SYNTAX_LABELS).filter((s) => s !== 'base'));
 
     function handleCodeCopy(): void {
         if (codePreview) {
@@ -76,10 +88,9 @@
             <div class="code-section">
                 <label for="code-syntax">Syntax</label>
                 <select id="code-syntax" bind:value={codeSyntax}>
-                    <option value="pandas">Python (pandas)</option>
-                    <option value="polars">Python (polars)</option>
-                    <option value="dplyr">R (dplyr)</option>
-                    <option value="data.table">R (data.table)</option>
+                    {#each offered as syntax (syntax)}
+                        <option value={syntax}>{SYNTAX_LABELS[syntax] ?? syntax}</option>
+                    {/each}
                 </select>
             </div>
             <div class="code-actions">

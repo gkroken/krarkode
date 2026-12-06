@@ -555,11 +555,140 @@ def table_state(table, num_rows, unfiltered_rows, columns, has_row_labels):
             },
             "set_sort_columns": {"support_status": "supported"},
             "export_data_selection": {"support_status": "supported", "supported_formats": ["csv", "tsv", "html"]},
-            "convert_to_code": {"support_status": "unsupported", "code_syntaxes": []},
+            "convert_to_code": {"support_status": "supported", "code_syntaxes": [{"code_syntax_name": table.LIBRARY}]},
         },
         "connected": True,
         "error_message": None,
     }
+
+
+# --- Convert to code ---------------------------------------------------------------
+#
+# The view's row filters and sort keys as code that makes the same rows from the
+# variable: each filter keeps the rows row_filter_mask keeps (tested by running the
+# code). Filters that aren't valid are left out, as the view leaves them out.
+
+
+def code_target(name):
+    """The expression for the table in generated code, and the name for its result."""
+    if name.isidentifier():
+        return name, f"{name}_view"
+    return f"({name})", "view"
+
+
+def combine(parts):
+    """Filter expressions joined left to right by their conditions: ((a & b) | c)."""
+    text = None
+    for condition, expr in parts:
+        if text is None:
+            text = expr
+        else:
+            text = f"({text}) {'|' if condition == 'or' else '&'} ({expr})"
+    return text
+
+
+def active_filters(row_filters):
+    return [f for f in row_filters if f.get("is_valid") is not False]
+
+
+def _number_literal(text):
+    try:
+        return str(int(text.strip()))
+    except ValueError:
+        return repr(float(text))
+
+
+def _pandas_value(series, text):
+    """A filter's value as a pandas literal, in the column's type (as _coerce)."""
+    kind = display_type(series)
+    if kind in ("integer", "floating", "decimal"):
+        return _number_literal(text)
+    if kind in ("datetime", "date"):
+        stamp = pd.Timestamp(text)
+        tz = getattr(series.dtype, "tz", None)
+        literal = f"pd.Timestamp({str(stamp)!r}" + (f", tz={str(tz)!r})" if tz is not None and stamp.tz is None else ")")
+        return literal if kind == "datetime" else f"{literal}.date()"
+    if kind == "boolean":
+        return repr(_coerce(series, text))
+    return repr(text)
+
+
+def pandas_filter_code(frame, ref, row_filter):
+    """One row filter as a pandas boolean expression over ref (the table's expression)."""
+    index = row_filter["column_schema"]["column_index"]
+    series = frame.iloc[:, index]
+    col = f"{ref}[{frame.columns[index]!r}]"
+    textual = display_type(series) in ("string", "object")
+    text = col if display_type(series) == "string" else f"{col}.astype(str)"
+    kind = row_filter["filter_type"]
+    params = row_filter.get("params") or {}
+    if kind == "is_null":
+        return f"{col}.isna()"
+    if kind == "not_null":
+        return f"{col}.notna()"
+    if kind == "is_empty":
+        return f"{col}.isna() | ({text} == '')"
+    if kind == "not_empty":
+        return f"{col}.notna() & ({text} != '')"
+    if kind in ("is_true", "is_false"):
+        return f"{col}.eq({kind == 'is_true'})"
+    if kind == "compare":
+        op, value = params["op"], _pandas_value(series, params["value"])
+        plain = display_type(series) == "string" and not isinstance(series.dtype, pd.CategoricalDtype)
+        left = f"{col}.astype(str)" if textual and not plain else col
+        if op == "=":
+            op = "=="
+        if op == "!=":
+            return f"({left} != {value}) & {col}.notna()"
+        return f"{left} {op} {value}"
+    if kind in ("between", "not_between"):
+        low = _pandas_value(series, params["left_value"])
+        high = _pandas_value(series, params["right_value"])
+        inside = f"{col}.between({low}, {high})"
+        return inside if kind == "between" else f"~{inside} & {col}.notna()"
+    if kind == "search":
+        term = params.get("term", "")
+        sensitive = bool(params.get("case_sensitive", False))
+        how = params.get("search_type", "contains")
+        if how == "regex_match":
+            return f"{text}.str.contains({term!r}, case={sensitive}, na=False) & {col}.notna()"
+        if not sensitive:
+            text, term = f"{text}.str.lower()", term.lower()
+        if how == "contains":
+            return f"{text}.str.contains({term!r}, regex=False, na=False) & {col}.notna()"
+        if how == "not_contains":
+            return f"~{text}.str.contains({term!r}, regex=False, na=False) & {col}.notna()"
+        if how in ("starts_with", "ends_with"):
+            method = "startswith" if how == "starts_with" else "endswith"
+            return f"{text}.str.{method}({term!r}, na=False) & {col}.notna()"
+        raise ValueError(f"unknown search type {how!r}")
+    if kind == "set_membership":
+        member = f"{text}.isin({list(params.get('values') or [])!r}) & {col}.notna()"
+        return member if params.get("inclusive", True) else f"~({member})"
+    raise ValueError(f"unknown filter type {kind!r}")
+
+
+def pandas_code(table, row_filters, sort_keys):
+    """The pandas code for a view: a filter mask, then a stable sort, missing last."""
+    frame = table.frame
+    ref, result = code_target(table.name)
+    lines = []
+    filters = active_filters(row_filters)
+    if filters:
+        mask = combine((f.get("condition", "and"), pandas_filter_code(frame, ref, f)) for f in filters)
+        lines.append(f"filter_mask = {mask}")
+        current = f"{ref}[filter_mask]"
+    else:
+        current = ref
+    if sort_keys:
+        names = [frame.columns[key["column_index"]] for key in sort_keys]
+        ascending = [bool(key["ascending"]) for key in sort_keys]
+        by, up = (names[0], ascending[0]) if len(names) == 1 else (names, ascending)
+        current = f"{current}.sort_values(by={by!r}, ascending={up!r}, kind='stable', na_position='last')"
+    if not lines and not sort_keys:
+        return [ref]
+    lines.append(f"{result} = {current}")
+    return lines
 
 
 # --- One table ---------------------------------------------------------------------
@@ -720,6 +849,9 @@ class Table:
             out.append(column_profile(values, kind, request.get("profiles") or [], options))
         return out
 
+    def convert_to_code(self, row_filters, sort_keys):
+        return pandas_code(self, row_filters, sort_keys)
+
     def export(self, selection, fmt):
         rows = self.rows
         kind = selection.get("kind")
@@ -822,6 +954,17 @@ class DataExplorer:
             return table.search_schema(params.get("filters") or [], params.get("sort_order", "original"))
         if method == "export_data_selection":
             return table.export(params.get("selection") or {}, params.get("format", "csv"))
+        if method == "suggest_code_syntax":
+            return {"code_syntax_name": table.LIBRARY}
+        if method == "convert_to_code":
+            # Only the table's own library: the frontend may offer others.
+            syntax = params.get("code_syntax_name") or table.LIBRARY
+            if isinstance(syntax, dict):  # {"code_syntax_name": "pandas"}, as the protocol has it
+                syntax = syntax.get("code_syntax_name") or table.LIBRARY
+            if syntax != table.LIBRARY:
+                raise ValueError(f"a {table.LIBRARY} table converts to {table.LIBRARY} code, not {syntax}")
+            code = table.convert_to_code(params.get("row_filters") or [], params.get("sort_keys") or [])
+            return {"converted_code": code, "code_syntax_name": table.LIBRARY}
         raise UnknownMethod(method)
 
     def _on_comm_msg(self, comm, msg):

@@ -178,6 +178,102 @@ def row_filter_expr(frame, row_filter):
     raise ValueError(f"unknown filter type {kind!r}")
 
 
+# --- Convert to code ---------------------------------------------------------------
+
+
+def _literal(dtype, text):
+    """A filter's value as a Python literal, in the column's type (as _coerce); dates and
+    times need `import datetime` (and zoneinfo with a time zone)."""
+    kind = display_type(dtype)
+    if kind in ("integer", "floating", "decimal"):
+        return kd._number_literal(text)
+    return repr(_coerce(dtype, text))
+
+
+def filter_code(frame, row_filter):
+    """One row filter as a polars expression (a null result drops the row, as filter
+    does): the rows row_filter_expr keeps."""
+    index = row_filter["column_schema"]["column_index"]
+    dtype = frame.dtypes[index]
+    col = f"pl.col({frame.columns[index]!r})"
+    kind_display = display_type(dtype)
+    if kind_display in ("array", "struct", "object"):
+        # As the grid shows them ([2, 3]): str() of each Python value.
+        text = (f"{col}.map_batches(lambda s: pl.Series([None if v is None else str(v) for v in s.to_list()],"
+                " dtype=pl.String), return_dtype=pl.String)")
+    elif kind_display == "string" and dtype == pl.String:
+        text = col
+    else:
+        text = f"{col}.cast(pl.String)"
+    kind = row_filter["filter_type"]
+    params = row_filter.get("params") or {}
+    if kind == "is_null":
+        return f"{col}.is_null()"
+    if kind == "not_null":
+        return f"{col}.is_not_null()"
+    if kind == "is_empty":
+        return f"{text}.fill_null('') == ''"
+    if kind == "not_empty":
+        return f"{text}.fill_null('') != ''"
+    if kind == "is_true":
+        return col
+    if kind == "is_false":
+        return f"~{col}"
+    if kind == "compare":
+        op, value = params["op"], _literal(dtype, params["value"])
+        left = text if kind_display in ("string", "object", "array", "struct") else col
+        return f"{left} {'==' if op == '=' else op} {value}"
+    if kind in ("between", "not_between"):
+        low, high = _literal(dtype, params["left_value"]), _literal(dtype, params["right_value"])
+        inside = f"{col}.is_between({low}, {high})"
+        return inside if kind == "between" else f"~{inside}"
+    if kind == "search":
+        term = params.get("term", "")
+        sensitive = bool(params.get("case_sensitive", False))
+        how = params.get("search_type", "contains")
+        if how == "regex_match":
+            return f"{text}.str.contains({(term if sensitive else '(?i)' + term)!r})"
+        if not sensitive:
+            text, term = f"{text}.str.to_lowercase()", term.lower()
+        if how == "contains":
+            return f"{text}.str.contains({term!r}, literal=True)"
+        if how == "not_contains":
+            return f"~{text}.str.contains({term!r}, literal=True)"
+        if how == "starts_with":
+            return f"{text}.str.starts_with({term!r})"
+        if how == "ends_with":
+            return f"{text}.str.ends_with({term!r})"
+        raise ValueError(f"unknown search type {how!r}")
+    if kind == "set_membership":
+        member = f"{text}.is_in({list(params.get('values') or [])!r})"
+        # Outside the set keeps nulls, as the view does.
+        return member if params.get("inclusive", True) else f"~{member}.fill_null(False)"
+    raise ValueError(f"unknown filter type {kind!r}")
+
+
+def polars_code(table, row_filters, sort_keys):
+    """The polars code for a view: one filter, then a stable sort, nulls last."""
+    frame = table.frame
+    ref, result = kd.code_target(table.name)
+    filters = kd.active_filters(row_filters)
+    if not filters and not sort_keys:
+        return [ref]
+    lines, current = [], ref
+    if filters:
+        mask = kd.combine((f.get("condition", "and"), filter_code(frame, f)) for f in filters)
+        current += f".filter({mask})"
+    if sort_keys:
+        names = [frame.columns[key["column_index"]] for key in sort_keys]
+        descending = [not key["ascending"] for key in sort_keys]
+        by, down = (names[0], descending[0]) if len(names) == 1 else (names, descending)
+        current += f".sort({by!r}, descending={down!r}, nulls_last=True, maintain_order=True)"
+    imports = [m for m in ("datetime", "zoneinfo") if f"{m}." in current]
+    if imports:
+        lines.append(f"import {', '.join(imports)}")
+    lines.append(f"{result} = {current}")
+    return lines
+
+
 # --- Column profiles ---------------------------------------------------------------
 
 
@@ -547,6 +643,9 @@ class Table:
             column_profile(shown.to_series(request["column_index"]), request.get("profiles") or [], options)
             for request in requests
         ]
+
+    def convert_to_code(self, row_filters, sort_keys):
+        return polars_code(self, row_filters, sort_keys)
 
     def export(self, selection, fmt):
         frame = self._shown()

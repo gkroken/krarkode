@@ -1457,8 +1457,15 @@
         }
       },
       "code_syntax_name": {
-        "type": "string",
-        "description": "The name of the code syntax, eg, pandas, polars, dplyr, etc."
+        "type": "object",
+        "description": "Syntax to use for code conversion (as Ark reads it: an object, not a bare string)",
+        "required": ["code_syntax_name"],
+        "properties": {
+          "code_syntax_name": {
+            "type": "string",
+            "description": "The name of the code syntax, eg, pandas, polars, dplyr, etc."
+          }
+        }
       },
       "table_selection": {
         "type": "object",

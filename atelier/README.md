@@ -87,5 +87,6 @@ pull requests. The rest is Atelier's own.
   50,000 text values) is checked for in-place edits by evenly spread sample rows: an
   edit between them shows at the next change seen, or with the panel's Refresh; past 200
   columns, evenly spread columns are checked too. It imports pandas or polars only once
-  a table of that library is opened. Not yet: lazy frames (`LazyFrame`, collect first),
-  and "Code" (convert to code) for Python.
+  a table of that library is opened. **Code** turns the view's filters and sorting into
+  code for the table's own library (pandas or polars; R's is Ark's dplyr), which gives
+  the same rows: the tests run it. Not yet: lazy frames (`LazyFrame`, collect first).

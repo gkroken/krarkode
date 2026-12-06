@@ -80,8 +80,10 @@ class Tables(unittest.TestCase):
         self.table.set_sort([{"column_index": 0, "ascending": True}])
         # polars sorts NaN above every number; null goes last.
         self.assertEqual(self.values(0)[0], ["3.50", "1,234,567.89", kd.NAN, kd.NULL])
+        self.assert_code_matches()
         self.table.set_sort([{"column_index": 2, "ascending": False}, {"column_index": 4, "ascending": False}])
         self.assertEqual(self.values(4)[0], ["40,000", "1", "2", "3"])
+        self.assert_code_matches()
         self.assertEqual(self.table.row_labels({"first_index": 0, "last_index": 3}, FMT)["row_labels"][0], ["3", "0", "1", "2"])
         self.table.set_sort([])
         self.assertIsNone(self.table.rows)  # all rows in order: nothing to compute
@@ -94,7 +96,20 @@ class Tables(unittest.TestCase):
 
     def kept(self, *filters):
         result = self.table.set_row_filters(list(filters))
+        self.assert_code_matches()
         return result, self.values(4)[0]
+
+    def assert_code_matches(self, table=None, name="df"):
+        """Convert to Code: the code, run on the variable, gives the view's rows in order."""
+        table = table or self.table
+        state = table.state()
+        code = table.convert_to_code(state["row_filters"], state["sort_keys"])
+        frame = table.frame.with_row_index("__row")
+        namespace = {name: frame, "pl": pl}
+        exec("\n".join(code), namespace)  # noqa: S102 - our own generated code
+        got = namespace.get(f"{name}_view", namespace[name])["__row"].to_list()
+        rows = table.rows
+        self.assertEqual(got, list(range(frame.height)) if rows is None else rows.to_list(), code)
 
     def test_row_filters(self):
         cases = [
@@ -141,6 +156,30 @@ class Tables(unittest.TestCase):
         self.table.set_row_filters([self.filter("not_null", 0, "floating")])
         self.table.set_sort([{"column_index": 4, "ascending": False}])
         self.assertEqual(self.values(4)[0], ["40,000", "2", "1"])
+        self.assert_code_matches()
+
+    def test_convert_to_code(self):
+        self.assertEqual(self.table.state()["supported_features"]["convert_to_code"]["code_syntaxes"], [{"code_syntax_name": "polars"}])
+        self.assertEqual(self.table.convert_to_code([], []), ["df"])
+        self.table.set_row_filters([
+            self.filter("between", 4, "integer", {"left_value": "2", "right_value": "40000"}, filter_id="a"),
+            self.filter("is_true", 2, "boolean", filter_id="b"),
+        ])
+        self.table.set_sort([{"column_index": 4, "ascending": False}])
+        self.assertEqual(self.table.convert_to_code(self.table.row_filters, self.table.sort_keys), [
+            "df_view = df.filter((pl.col('i').is_between(2, 40000)) & (pl.col('b'))).sort('i', descending=True, nulls_last=True, maintain_order=True)",
+        ])
+        self.assert_code_matches()
+        # Dates and time zones import what they need; nested values search as text.
+        zoned = pl.DataFrame({"t": [datetime.datetime(2024, 1, 1, 0, 30), datetime.datetime(2024, 1, 1, 2)], "l": [[1], [2, 3]]})
+        zoned = kp.Table(zoned.with_columns(pl.col("t").dt.replace_time_zone("Europe/Oslo")), "z")
+        zoned.set_row_filters([
+            self.filter("compare", 0, "datetime", {"op": ">", "value": "2024-01-01 01:00"}),
+            self.filter("search", 1, "array", {"search_type": "contains", "term": "[2, 3"}),
+        ])
+        code = zoned.convert_to_code(zoned.state()["row_filters"], [])
+        self.assertEqual(code[0], "import datetime, zoneinfo")
+        self.assert_code_matches(zoned, "z")
 
     def test_dates_and_time_zones_in_filters(self):
         dated = kp.Table(pl.DataFrame({"d": [datetime.date(2024, 1, 1), datetime.date(2025, 6, 1)]}), "d")

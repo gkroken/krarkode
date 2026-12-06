@@ -93,6 +93,28 @@ class DataStore {
         return !status || status === 'supported';
     });
 
+    /**
+     * The syntaxes Convert to Code offers: the backend's own (pandas for a pandas table,
+     * say), none when it doesn't support it, or null when it doesn't say (every syntax).
+     */
+    codeSyntaxes = $derived.by((): string[] | null => {
+        const feature = this.backendState?.supported_features?.convert_to_code as
+            | { support_status?: string; code_syntaxes?: Array<string | { code_syntax_name?: string }> }
+            | undefined;
+        if (!feature?.support_status) {
+            return null;
+        }
+        if (feature.support_status !== 'supported') {
+            return [];
+        }
+        // Each is {code_syntax_name} (Ark and the protocol), or a bare name.
+        return (feature.code_syntaxes ?? [])
+            .map((entry) => (typeof entry === 'string' ? entry : entry?.code_syntax_name))
+            .filter((name): name is string => typeof name === 'string' && name.length > 0);
+    });
+
+    isConvertToCodeSupported = $derived.by(() => this.codeSyntaxes === null || this.codeSyntaxes.length > 0);
+
     resolveSortState(sortKeys?: ColumnSortKey[]): SortState | null {
         if (!sortKeys || sortKeys.length === 0) {
             return null;

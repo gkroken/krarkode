@@ -137,8 +137,10 @@ class Tables(unittest.TestCase):
     def test_sorting(self):
         self.table.set_sort([{"column_index": 0, "ascending": True}])
         self.assertEqual(self.values(0)[0], ["1.00", "3.50", "1,234,567.89", kd.NAN])  # missing last
+        self.assert_code_matches()
         self.table.set_sort([{"column_index": 2, "ascending": False}, {"column_index": 4, "ascending": False}])
         self.assertEqual(self.values(4)[0], ["40,000", "1", "2", "3"])
+        self.assert_code_matches()
         self.assertEqual(self.table.row_labels({"first_index": 0, "last_index": 3}, FMT)["row_labels"][0], ["3", "0", "1", "2"])
         mixed = kd.Table(pd.DataFrame({"m": [3, "a", 1.5]}), "m")
         mixed.set_sort([{"column_index": 0, "ascending": True}])
@@ -152,7 +154,19 @@ class Tables(unittest.TestCase):
 
     def kept(self, *filters):
         result = self.table.set_row_filters(list(filters))
+        self.assert_code_matches()
         return result, self.values(4)[0]
+
+    def assert_code_matches(self, table=None):
+        """Convert to Code: the code, run on the variable, gives the view's rows in order."""
+        table = table or self.table
+        state = table.state()
+        code = table.convert_to_code(state["row_filters"], state["sort_keys"])
+        namespace = {"df": table.frame, "pd": pd, "np": np}
+        exec("\n".join(code), namespace)  # noqa: S102 - our own generated code
+        got = namespace.get("df_view", namespace["df"])
+        want = table.frame.iloc[table.rows]
+        self.assertEqual(list(got.index), list(want.index), code)
 
     def test_row_filters(self):
         cases = [
@@ -195,6 +209,40 @@ class Tables(unittest.TestCase):
         self.table.set_row_filters([self.filter("not_null", 0, "floating")])
         self.table.set_sort([{"column_index": 4, "ascending": False}])
         self.assertEqual(self.values(4)[0], ["40,000", "3", "1"])
+        self.assert_code_matches()
+
+    def test_convert_to_code(self):
+        self.assertEqual(self.table.state()["supported_features"]["convert_to_code"], {"support_status": "supported", "code_syntaxes": [{"code_syntax_name": "pandas"}]})
+        self.assertEqual(self.table.convert_to_code([], []), ["df"])
+        self.table.set_row_filters([
+            self.filter("compare", 0, "floating", {"op": ">", "value": "2"}, filter_id="a"),
+            self.filter("search", 1, "string", {"search_type": "contains", "term": "B"}, condition="or", filter_id="b"),
+        ])
+        self.table.set_sort([{"column_index": 4, "ascending": False}])
+        self.assertEqual(self.table.convert_to_code(self.table.row_filters, self.table.sort_keys), [
+            "filter_mask = (df['n'] > 2) | (df['s'].str.lower().str.contains('b', regex=False, na=False) & df['s'].notna())",
+            "df_view = df[filter_mask].sort_values(by='i', ascending=False, kind='stable', na_position='last')",
+        ])
+        self.assert_code_matches()
+        # An expression's view (%view df.head(3)) refers to the expression.
+        head = kd.Table(sample().head(3), "df.head(3)")
+        head.set_sort([{"column_index": 4, "ascending": False}])
+        self.assertEqual(head.convert_to_code([], head.sort_keys)[0][:21], "view = (df.head(3)).s")
+        # Dates and time zones, categories, an invalid filter left out.
+        zoned = kd.Table(pd.DataFrame({
+            "t": pd.to_datetime(["2024-01-01 00:30", "2024-01-01 02:00"]).tz_localize("Europe/Oslo"),
+            "c": pd.Categorical(["b", "a"]),
+        }), "z")
+        zoned.set_row_filters([
+            self.filter("compare", 0, "datetime", {"op": ">", "value": "2024-01-01 01:00"}),
+            self.filter("compare", 1, "string", {"op": "<", "value": "c"}),
+            self.filter("compare", 1, "string", {"op": ">", "value": "x"}, filter_id="bad") | {"column_schema": column("c", 7, "string")},
+        ])
+        code = zoned.convert_to_code(zoned.state()["row_filters"], [])
+        self.assertIn("pd.Timestamp('2024-01-01 01:00:00', tz='Europe/Oslo')", code[0])
+        namespace = {"z": zoned.frame, "pd": pd}
+        exec("\n".join(code), namespace)  # noqa: S102
+        self.assertEqual(len(namespace["z_view"]), 1)
 
     def test_search_schema(self):
         text = lambda term, how="contains": {"filter_type": "text_search", "params": {"search_type": how, "term": term, "case_sensitive": False}}  # noqa: E731

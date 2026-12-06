@@ -154,6 +154,40 @@ describe('App startup', () => {
         });
     });
 
+    async function initWith(convertToCode?: { support_status: string; code_syntaxes?: Array<string | { code_syntax_name: string }> }) {
+        render(App);
+        await waitFor(() => {
+            expect(postMessageMock).toHaveBeenCalledWith({ type: 'ready' });
+        });
+        const initMsg = makeInitMessage();
+        if (convertToCode) {
+            initMsg.state.supported_features = { ...initMsg.state.supported_features, convert_to_code: convertToCode };
+        }
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'init', ...initMsg } }));
+        await waitFor(() => {
+            expect(screen.getByText('test_df')).toBeInTheDocument();
+        });
+    }
+
+    test('Code offers only the syntaxes the backend converts to', async () => {
+        await initWith({ support_status: 'supported', code_syntaxes: [{ code_syntax_name: 'polars' }] });
+        expect(document.querySelector('#code-btn')).not.toBeNull();
+        const options = [...document.querySelectorAll('#code-syntax option')].map((o) => (o as HTMLOptionElement).value);
+        expect(options).toEqual(['polars']);
+    });
+
+    test('Code is hidden when the backend does not convert to code', async () => {
+        await initWith({ support_status: 'unsupported', code_syntaxes: [] });
+        expect(document.querySelector('#code-btn')).toBeNull();
+    });
+
+    test('Code offers every syntax when the backend does not say', async () => {
+        await initWith();
+        expect(document.querySelector('#code-btn')).not.toBeNull();
+        const options = [...document.querySelectorAll('#code-syntax option')].map((o) => (o as HTMLOptionElement).value);
+        expect(options).toEqual(['pandas', 'polars', 'dplyr', 'data.table']);
+    });
+
     test('handles init then rows sequence without errors', async () => {
         render(App);
 

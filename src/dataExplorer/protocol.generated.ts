@@ -3,7 +3,7 @@
 export interface DataExplorerTypes {
     array_selection?:                    ArraySelection;
     backend_state?:                      BackendState;
-    code_syntax_name?:                   string;
+    code_syntax_name?:                   CodeSyntaxNameElement;
     code_syntax_name_result?:            CodeSyntaxNameResult;
     column_display_type?:                ColumnDisplayTypeElement;
     column_filter?:                      ColumnFilterElement;
@@ -485,11 +485,24 @@ export interface ConvertToCode {
     /**
      * The syntaxes for converted code
      */
-    code_syntaxes?: string[];
+    code_syntaxes?: CodeSyntaxNameElement[];
     /**
      * The support status for this RPC method
      */
     support_status: SupportStatus;
+    [property: string]: any;
+}
+
+/**
+ * The name of the code syntax, eg, pandas, polars, dplyr, etc.
+ *
+ * Syntax to use for code conversion (as Ark reads it: an object, not a bare string)
+ */
+export interface CodeSyntaxNameElement {
+    /**
+     * The name of the code syntax, eg, pandas, polars, dplyr, etc.
+     */
+    code_syntax_name: string;
     [property: string]: any;
 }
 
@@ -1091,7 +1104,7 @@ export interface ConvertToCodeParams {
     /**
      * The name of the code syntax, eg, pandas, polars, dplyr, etc.
      */
-    code_syntax_name: string;
+    code_syntax_name: CodeSyntaxNameElement;
     column_filters:   ColumnFilterElement[];
     row_filters:      RowFilterElement[];
     sort_keys:        ColumnSortKeyElement[];

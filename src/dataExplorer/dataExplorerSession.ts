@@ -246,7 +246,8 @@ export class DataExplorerSession implements vscode.Disposable {
             column_filters: columnFilters,
             row_filters: rowFilters,
             sort_keys: sortKeys,
-            code_syntax_name: codeSyntaxName,
+            // An object, as Ark reads it: a bare string fails to parse there.
+            code_syntax_name: { code_syntax_name: codeSyntaxName },
         });
     }
 

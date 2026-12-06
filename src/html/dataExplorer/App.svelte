@@ -350,6 +350,7 @@
     bind:columnsButtonEl
     bind:statsButtonEl
     bind:codeButtonEl
+    codeSupported={dataStore.isConvertToCodeSupported}
     onOpenColumns={() => uiStore.toggleColumnVisibilityPanel()}
     onOpenStats={() => statsController.openStatsPanel({ toggle: true })}
     onOpenCode={() => {
@@ -377,6 +378,7 @@
     open={uiStore.codeModalOpen}
     bind:codePreview={uiStore.codePreview}
     bind:codeSyntax={uiStore.codeSyntax}
+    syntaxes={dataStore.codeSyntaxes}
     bind:codeModalEl
     onClose={() => { uiStore.codeModalOpen = false; }}
     onConvert={() => vscode.postMessage({ type: 'convertToCode', syntax: uiStore.codeSyntax })}

@@ -5,6 +5,7 @@
         columnsButtonEl = $bindable<HTMLButtonElement | undefined>(),
         statsButtonEl = $bindable<HTMLButtonElement | undefined>(),
         codeButtonEl = $bindable<HTMLButtonElement | undefined>(),
+        codeSupported = true,
         onOpenColumns,
         onOpenStats,
         onOpenCode,
@@ -16,6 +17,7 @@
         columnsButtonEl?: HTMLButtonElement | undefined;
         statsButtonEl?: HTMLButtonElement | undefined;
         codeButtonEl?: HTMLButtonElement | undefined;
+        codeSupported?: boolean;
         onOpenColumns?: () => void;
         onOpenStats?: () => void;
         onOpenCode?: () => void;
@@ -108,16 +110,18 @@
                 <button role="menuitem" tabindex={dropdownOpen ? 0 : -1} data-format="html" onclick={() => handleExport('html')}>Export as HTML</button>
             </div>
         </div>
-        <button
-            class="action"
-            id="code-btn"
-            title="Convert to Code"
-            aria-label="Open code conversion"
-            bind:this={codeButtonEl}
-            onclick={() => onOpenCode?.()}
-        >
-            Code
-        </button>
+        {#if codeSupported}
+            <button
+                class="action"
+                id="code-btn"
+                title="Convert to Code"
+                aria-label="Open code conversion"
+                bind:this={codeButtonEl}
+                onclick={() => onOpenCode?.()}
+            >
+                Code
+            </button>
+        {/if}
         <button class="action" id="refresh-btn" aria-label="Refresh data" onclick={() => onRefresh?.()}>
             Refresh
         </button>
