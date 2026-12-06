@@ -1,8 +1,15 @@
 # The Atelier fork of krarkode
 
 This is [TTTPOB/krarkode](https://github.com/TTTPOB/krarkode) (MIT), forked for
-[Atelier](https://github.com/gkroken), which runs it in code-server for R in its VS
-Code sessions. The upstream author's license and copyright stay as they are.
+[Atelier](https://github.com/gkroken/Atelier), which runs it in code-server for R and
+Python in its VS Code sessions, to work like Positron. The upstream author's license
+and copyright stay as they are.
+
+![An R script, the Console tab, and the Session side bar with Variables and a plot](media/vscode-r.png)
+
+| | |
+|---|---|
+| ![The Data Explorer: mtcars sorted by mpg](media/data-explorer.png) | ![An R notebook run with Ark: coefficients and a plot inline](media/notebook.png) |
 
 The fork has its own extension ID, `gkroken.krarkode-atelier`, so VS Code never
 replaces it with the upstream version from a marketplace. Releases are on this
@@ -29,7 +36,9 @@ pull requests. The rest is Atelier's own.
   `src/html/console`), on the sidecar's `repl` mode: a session picker, new session,
   interrupt, restart, shut down and clear; R-highlighted input with history, Tab
   completion from Ark and multi-line editing; ANSI colours; `readline()` and password
-  prompts inline; a transcript per session that survives a window reload. The setting
+  prompts inline; R's own prompt (`Browse[1]>` inside `browser()`); a transcript per
+  session that survives a window reload. Interrupt, Restart and input prompts name the
+  session's language. The setting
   `krarkode.ark.console.ui` = `terminal` brings back the terminal console.
 - **Running code with no session starts one**, named "R", or in Atelier after the
   saved workspace of a suspended session (`src/atelier.ts`).
@@ -44,8 +53,13 @@ pull requests. The rest is Atelier's own.
   Console, or "Krarkode: Rename Ark Session…") changes what it is called, not its id
   (its folder, and in Atelier its saved workspace). "Create Ark Session With Name…"
   still picks the id.
-- **Shiny apps and other local web apps** (Ark's show_url) show in the Viewer, through
-  code-server's port proxy, with a link to open them in the browser.
+- **Shiny apps and other local web apps** (Ark's show_url, any web server R starts)
+  open in an editor tab beside the code, where they have room, through code-server's
+  port proxy, with a link to open them in a browser tab. The Viewer's **Open Viewer in
+  Editor** button does the same for other HTML squeezed in the side bar (htmlwidgets,
+  Altair).
+- **Ark's language server** restarts only when its R session changes, one restart at
+  a time, and a failed restart is retried at the next session event.
 - `krarkode.runSelection` takes an optional code string, so other extensions can run
   code in the Console (Atelier forwards Quarto's R cells through it).
 - After a window reload the Console shows the running session again.
@@ -57,26 +71,30 @@ pull requests. The rest is Atelier's own.
   as the Console's, offering to install ipykernel), from the notebook's kernelspec or
   language_info, else its cells. Each open notebook has its own kernel, a child of the
   extension host with a signed connection (a random key), separate from the Console's
-  sessions; closing the notebook stops it. Outputs go to the notebook as the kernel
-  sends them (the sidecar passes Jupyter outputs through instead of making text), so
-  VS Code's own renderers draw them: text, HTML tables, PNG plots, errors with their
-  tracebacks; clear_output and update_display_data work within a cell. Saving writes
-  them as Jupyter does (execution counts, mime bundles). `input()`/`readline()` ask in
-  an input box; Interrupt, a Restart button in the notebook toolbar, and a kernel that
-  dies (reported in the cell, the next run starts a new one). After an error the rest of
-  a Run All is not run, nor after an Interrupt (Ark sends no error when interrupted: it
-abandons the statement and runs the rest of the cell, as in the Console, so the cell is
-marked failed with "Interrupted."). An R notebook has no UI comm, so rstudioapi's
-`askForPassword()` fails there at once ("UI comm is not connected"); `readline()` works.
-Ctrl+Enter runs the cell (VS Code's default would insert a
-  cell), and R's Ctrl+Enter to the Console no longer applies inside a notebook.
+  sessions; closing the notebook stops it.
+  - Outputs go to the notebook as the kernel sends them (the sidecar passes Jupyter
+    outputs through instead of making text), so VS Code's own renderers draw them:
+    text, HTML tables, PNG plots, errors with their tracebacks. clear_output and
+    update_display_data work within a cell. Saving writes them as Jupyter does
+    (execution counts, mime bundles).
+  - `input()`/`readline()` ask in an input box. Interrupt, a Restart button in the
+    notebook toolbar, and a kernel that dies (reported in the cell; the next run starts
+    a new one).
+  - After an error the rest of a Run All is not run, nor after an Interrupt. Ark sends
+    no error when interrupted (it abandons the statement and runs the rest of the cell,
+    as in the Console), so the cell is marked failed with "Interrupted.".
+  - An R notebook has no UI comm, so rstudioapi's `askForPassword()` fails there at
+    once ("UI comm is not connected"); `readline()` works.
+  - Ctrl+Enter runs the cell (VS Code's default would insert a cell), and R's
+    Ctrl+Enter to the Console doesn't apply inside a notebook.
 - **Python sessions in the Console** (`src/python`, the sidecar's `repl --language
   python`), next to R sessions: "+" asks R or Python, or "Krarkode: Create Python
   Session". The kernel is ipykernel, in the Python the Python extension has selected
   for the folder (else the folder's `.venv`, else `python3`); without ipykernel, the
   Console offers to pip-install it there. Named "Python", "Python-2"; renaming,
   interrupt, restart and stop work as for R. Python-highlighted input with `>>>`
-  prompts, Tab completion from the kernel, and IPython's tracebacks. R code (the
+  prompts, Tab completion from the kernel, IPython's tracebacks, and IPython's help
+  (`len?`, `obj??`) printed under its command. R code (the
   editor's Ctrl+Enter, Quarto's R cells) still goes to an R session, and Ark's
   language server stays on R. Ctrl+Enter or Shift+Enter in a `.py` file runs the
   selection, or the statement at the cursor (a whole `def`, `for` or `if`/`else`, open

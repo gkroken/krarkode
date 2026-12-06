@@ -2,6 +2,10 @@
 
 VS Code extension using Ark as the R kernel.
 
+> **This is the [Atelier](https://github.com/gkroken/Atelier) fork.** What it adds
+> (a Positron-like Console and Session side bar, Python sessions, the Data Explorer for
+> pandas and polars, Jupyter notebooks) and how to build it: [`atelier/README.md`](atelier/README.md).
+
 > **Supported platforms: Linux (x64, arm64) and macOS (x64, arm64). Windows is not supported** — this extension relies on `tmux` for session management, which is not available on Windows.
 
 [中文](README.cn.md)
