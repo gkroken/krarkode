@@ -11,6 +11,8 @@ export type ReplEvent =
     | { type: 'done' }
     | { type: 'input_request'; prompt: string; password: boolean }
     | { type: 'input_cancelled' }
+    /** The kernel's prompt changed (Ark's prompt_state). */
+    | { type: 'prompt'; input: string; continuation: string }
     | { type: 'disconnected'; message: string }
     /** The process exited (not a sidecar event: made here). */
     | { type: 'exit'; code: number | null };

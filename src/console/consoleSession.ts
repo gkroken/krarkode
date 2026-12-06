@@ -3,6 +3,7 @@
 
 import type { SessionStatus, TranscriptItem, TranscriptOp } from '../html/console/protocol';
 import type { ReplEvent } from './replClient';
+import { kernelPrompt } from '../html/console/transcript';
 
 /** The parts of ReplClient a session uses. */
 export interface ReplLike {
@@ -53,6 +54,8 @@ export interface SessionListener {
 export class ConsoleSession {
     status: SessionStatus = 'starting';
     version: string | undefined;
+    /** The kernel's prompt when it isn't the usual one (R's "Browse[1]>" in browser()). */
+    prompt: string | undefined;
     private readonly queue: string[] = [];
     private client: ReplLike | undefined;
 
@@ -99,7 +102,7 @@ export class ConsoleSession {
 
     private run(code: string): void {
         this.status = 'busy';
-        this.apply([{ op: 'push', item: { kind: 'input', code } }]);
+        this.apply([{ op: 'push', item: { kind: 'input', code, ...(this.prompt ? { prompt: this.prompt } : {}) } }]);
         this.listener.state();
         this.client?.execute(code);
     }
@@ -189,6 +192,14 @@ export class ConsoleSession {
             case 'input_cancelled':
                 this.closePrompt('cancelled');
                 break;
+            case 'prompt': {
+                const prompt = kernelPrompt(event.input);
+                if (prompt !== this.prompt) {
+                    this.prompt = prompt;
+                    this.listener.state();
+                }
+                break;
+            }
             case 'disconnected':
                 this.closePrompt('cancelled');
                 this.info(event.message, 'error');
@@ -206,6 +217,7 @@ export class ConsoleSession {
 
     private toExited(): void {
         this.status = 'exited';
+        this.prompt = undefined;
         this.queue.length = 0;
         this.client = undefined;
         this.listener.state();

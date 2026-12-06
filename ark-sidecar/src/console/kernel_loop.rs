@@ -326,6 +326,12 @@ pub(crate) async fn run_kernel_loop(
                             }
                         }
 
+                        // The kernel's prompt (Ark's prompt_state), whoever's execution.
+                        if let Some((input, continuation)) = super::output::prompt_state(&message.content) {
+                            let _ = ui_event_tx.send(ConsoleUiEvent::PromptChanged { input, continuation });
+                            continue;
+                        }
+
                         // Format and send displayable output
                         if is_our_exec {
                             if let Some(text) = format_iopub_content(&message.content) {

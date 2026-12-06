@@ -28,10 +28,31 @@ export function applyOps(items: TranscriptItem[], ops: TranscriptOp[]): Transcri
     return next;
 }
 
-/** The prompt before line `index` of input: R's "> " and "+ ", Python's ">>>" and "...". */
-export function promptFor(language: 'r' | 'python', index: number): string {
+/**
+ * The prompt before line `index` of input: R's "> " and "+ ", Python's ">>>" and "...".
+ * `kernel` is the kernel's own first-line prompt when it isn't the usual one (R's
+ * "Browse[1]>" inside browser()).
+ */
+export function promptFor(language: 'r' | 'python', index: number, kernel?: string): string {
+    if (kernel && index === 0) {
+        return kernel;
+    }
     if (language === 'python') {
         return index === 0 ? '>>>' : '...';
     }
     return index === 0 ? '>' : '+';
+}
+
+/** The prompt column's width: room for Python's ">>>" or a kernel's longer prompt. */
+export function promptWidth(language: 'r' | 'python', kernel?: string): string | undefined {
+    if (kernel) {
+        return `${Math.max(kernel.length + 1, language === 'python' ? 4 : 2)}ch`;
+    }
+    return language === 'python' ? '4ch' : undefined;
+}
+
+/** The prompt to show for a kernel's prompt_state: undefined when it is the usual one. */
+export function kernelPrompt(input: string): string | undefined {
+    const trimmed = input.trim();
+    return trimmed && trimmed !== '>' && trimmed !== '>>>' ? trimmed : undefined;
 }

@@ -3,7 +3,7 @@
     import AnsiText from './AnsiText.svelte';
     import CodeText from './CodeText.svelte';
     import InputEditor from './InputEditor.svelte';
-    import { applyOps, promptFor } from './transcript';
+    import { applyOps, promptFor, promptWidth } from './transcript';
     import type { CompletionItem, FromView, SessionStatus, ToView, TranscriptItem } from './protocol';
 
     declare const acquireVsCodeApi: () => {
@@ -21,6 +21,7 @@
     const languageName = $derived(language === 'python' ? 'Python' : 'R');
     let status = $state<SessionStatus | undefined>(undefined);
     let version = $state<string | undefined>(undefined);
+    let prompt = $state<string | undefined>(undefined);
     let queued = $state(0);
     let items = $state<TranscriptItem[]>([]);
     let scroller: HTMLDivElement;
@@ -86,6 +87,7 @@
                 language = message.language ?? 'r';
                 status = message.status;
                 version = message.version;
+                prompt = message.prompt;
                 queued = message.queued;
                 break;
             case 'transcript':
@@ -238,7 +240,7 @@
                 <div class="input-echo">
                     {#each item.code.split('\n') as line, j (j)}
                         <div class="line">
-                            <span class="prompt" style:width={language === 'python' ? '4ch' : undefined}>{promptFor(language, j)}</span><span class="code"><CodeText code={line} {language} /></span>
+                            <span class="prompt" style:width={promptWidth(language, item.prompt)}>{promptFor(language, j, item.prompt)}</span><span class="code"><CodeText code={line} {language} /></span>
                         </div>
                     {/each}
                 </div>
@@ -283,6 +285,7 @@
                     onClear={() => post({ type: 'clear' })}
                     onDraft={saveDraft}
                     {language}
+                    {prompt}
                 />
             {/key}
         {/if}

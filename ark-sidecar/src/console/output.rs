@@ -21,6 +21,23 @@ pub(crate) enum ConsoleUiEvent {
     InputRequest { prompt: String, password: bool },
     /// The kernel no longer waits for that input (interrupted, or done).
     InputCancelled,
+    /// The kernel's prompt changed: Ark's `prompt_state` (on the UI comm), e.g.
+    /// "Browse[1]> " inside `browser()`, "> " again after it.
+    PromptChanged { input: String, continuation: String },
+}
+
+/// The prompts in an iopub comm message, if it is Ark's `prompt_state` event. Every
+/// client sees it (iopub is broadcast), whichever client opened the UI comm.
+pub(crate) fn prompt_state(content: &JupyterMessageContent) -> Option<(String, String)> {
+    let JupyterMessageContent::CommMsg(msg) = content else {
+        return None;
+    };
+    if msg.data.get("method").and_then(|m| m.as_str()) != Some("prompt_state") {
+        return None;
+    }
+    let params = msg.data.get("params")?;
+    let text = |key: &str| params.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    Some((text("input_prompt")?, text("continuation_prompt").unwrap_or_else(|| "+ ".to_string())))
 }
 
 const DISCONNECT_MESSAGE: &str = "Lost connection to the Ark kernel. Closing console.\n\
@@ -169,6 +186,26 @@ fn format_kernel_traceback(error: &runtimelib::ErrorOutput) -> String {
 mod tests {
     use super::*;
     use runtimelib::{ExecuteResult, ExecutionCount, StreamContent};
+
+    fn comm_msg(data: serde_json::Value) -> JupyterMessageContent {
+        JupyterMessageContent::CommMsg(runtimelib::CommMsg {
+            comm_id: runtimelib::CommId("ui".to_string()),
+            data: data.as_object().cloned().unwrap_or_default(),
+        })
+    }
+
+    #[test]
+    fn prompt_state_reads_arks_event() {
+        let browse = comm_msg(serde_json::json!({
+            "method": "prompt_state",
+            "params": {"input_prompt": "Browse[1]> ", "continuation_prompt": "+ "}
+        }));
+        assert_eq!(prompt_state(&browse), Some(("Browse[1]> ".to_string(), "+ ".to_string())));
+        let busy = comm_msg(serde_json::json!({"method": "busy", "params": {"busy": true}}));
+        assert_eq!(prompt_state(&busy), None);
+        let no_params = comm_msg(serde_json::json!({"method": "prompt_state"}));
+        assert_eq!(prompt_state(&no_params), None);
+    }
 
     #[test]
     fn format_stdout_stream() {

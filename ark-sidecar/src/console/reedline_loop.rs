@@ -203,6 +203,8 @@ fn classify_execution_event(event: ConsoleUiEvent) -> ExecutionUiAction {
         ConsoleUiEvent::InputRequest { prompt, password } => ExecutionUiAction::Input { prompt, password },
         // Ended already (the prompt it belonged to returned on its own).
         ConsoleUiEvent::InputCancelled => ExecutionUiAction::Ignore,
+        // The terminal console keeps its own prompt.
+        ConsoleUiEvent::PromptChanged { .. } => ExecutionUiAction::Ignore,
     }
 }
 
@@ -266,7 +268,8 @@ fn drain_idle_actions(shared_ui_rx: &SharedUiReceiver) -> Vec<IdleUiAction> {
             // Prompts come only while code runs; nothing to answer at the prompt.
             Ok(ConsoleUiEvent::ExecutionDone)
             | Ok(ConsoleUiEvent::InputRequest { .. })
-            | Ok(ConsoleUiEvent::InputCancelled) => {}
+            | Ok(ConsoleUiEvent::InputCancelled)
+            | Ok(ConsoleUiEvent::PromptChanged { .. }) => {}
             Ok(ConsoleUiEvent::KernelDisconnected(message)) => {
                 debug!("Console idle: received KernelDisconnected, triggering immediate exit");
                 actions.push(IdleUiAction::Exit(message));

@@ -106,6 +106,7 @@ pub(crate) fn read_input(
                     print_raw("\n");
                     return InputOutcome::Cancelled;
                 }
+                ConsoleUiEvent::PromptChanged { .. } => {}
                 other => {
                     print_raw("\n");
                     return InputOutcome::Event(other);

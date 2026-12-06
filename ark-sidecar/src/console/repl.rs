@@ -77,6 +77,9 @@ pub(crate) fn ui_event_json(event: &ConsoleUiEvent) -> Value {
             json!({ "type": "input_request", "prompt": prompt, "password": password })
         }
         ConsoleUiEvent::InputCancelled => json!({ "type": "input_cancelled" }),
+        ConsoleUiEvent::PromptChanged { input, continuation } => {
+            json!({ "type": "prompt", "input": input, "continuation": continuation })
+        }
     }
 }
 

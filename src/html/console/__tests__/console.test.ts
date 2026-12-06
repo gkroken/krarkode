@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { applyCarriageReturns, parseAnsi, styleCss } from '../ansi';
 import { isIncomplete, tokenize } from '../highlight';
 import { pythonIndentAfter } from '../pyHighlight';
-import { promptFor } from '../transcript';
+import { kernelPrompt, promptFor, promptWidth } from '../transcript';
 
 describe('parseAnsi', () => {
     test('colours, bold and reset', () => {
@@ -131,5 +131,21 @@ describe('Python input', () => {
 
     test('prompts', () => {
         expect([promptFor('python', 0), promptFor('python', 1), promptFor('r', 0), promptFor('r', 1)]).toEqual(['>>>', '...', '>', '+']);
+    });
+});
+
+describe("the kernel's prompt", () => {
+    test('replaces the first line only, and widens the column', () => {
+        expect(promptFor('r', 0, 'Browse[1]>')).toBe('Browse[1]>');
+        expect(promptFor('r', 1, 'Browse[1]>')).toBe('+');
+        expect(promptWidth('r', 'Browse[1]>')).toBe('11ch');
+        expect(promptWidth('r')).toBeUndefined();
+        expect(promptWidth('python')).toBe('4ch');
+    });
+
+    test('the usual prompts are not kept', () => {
+        expect(kernelPrompt('> ')).toBeUndefined();
+        expect(kernelPrompt('>>> ')).toBeUndefined();
+        expect(kernelPrompt('Browse[2]> ')).toBe('Browse[2]>');
     });
 });

@@ -93,6 +93,27 @@ describe('ConsoleSession', () => {
         expect(session.items[2]).toMatchObject({ state: 'cancelled' });
     });
 
+    test("the kernel's prompt (browser()) shows, and is kept with the code run at it", () => {
+        const { session, view } = setup();
+        session.handleEvent({ type: 'ready', r_version: null, completion: false });
+        session.handleEvent({ type: 'prompt', input: '> ', continuation: '+ ' });
+        expect(session.prompt).toBeUndefined();
+        session.execute('f()');
+        session.handleEvent({ type: 'prompt', input: 'Browse[1]> ', continuation: '+ ' });
+        session.handleEvent({ type: 'done' });
+        expect(session.prompt).toBe('Browse[1]>');
+        session.execute('x');
+        session.handleEvent({ type: 'done' });
+        session.handleEvent({ type: 'prompt', input: '> ', continuation: '+ ' });
+        expect(session.prompt).toBeUndefined();
+        session.execute('1');
+        expect(view.items.filter((i) => i.kind === 'input')).toEqual([
+            { kind: 'input', code: 'f()' },
+            { kind: 'input', code: 'x', prompt: 'Browse[1]>' },
+            { kind: 'input', code: '1' },
+        ]);
+    });
+
     test('interrupt drops the queue', () => {
         const { session, client } = setup();
         session.handleEvent({ type: 'ready', r_version: null, completion: false });

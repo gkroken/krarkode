@@ -3,7 +3,7 @@
     import CodeText from './CodeText.svelte';
     import { isIncomplete, type ConsoleLanguage } from './highlight';
     import { pythonIndentAfter } from './pyHighlight';
-    import { promptFor } from './transcript';
+    import { promptFor, promptWidth } from './transcript';
     import type { CompletionItem } from './protocol';
 
     interface Props {
@@ -16,6 +16,8 @@
         onDraft?: (code: string) => void;
         initial?: string;
         language?: ConsoleLanguage;
+        /** The kernel's prompt, if not the usual one ("Browse[1]>"). */
+        prompt?: string;
     }
 
     let {
@@ -28,6 +30,7 @@
         onDraft,
         initial = '',
         language = 'r',
+        prompt,
     }: Props = $props();
 
     let code = $state(initial);
@@ -205,8 +208,8 @@
 </script>
 
 <div class="input-row">
-    <div class="gutter" aria-hidden="true" style:width={language === 'python' ? '4ch' : undefined}>
-        {#each lines as _, i (i)}<div>{promptFor(language, i)}</div>{/each}
+    <div class="gutter" aria-hidden="true" style:width={promptWidth(language, prompt)}>
+        {#each lines as _, i (i)}<div>{promptFor(language, i, prompt)}</div>{/each}
     </div>
     <div class="editor">
         <pre class="highlight" aria-hidden="true"><CodeText {code} {language} /><br /></pre>

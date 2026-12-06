@@ -3,7 +3,8 @@
 
 /** One entry in a session's transcript. */
 export type TranscriptItem =
-    | { kind: 'input'; code: string }
+    /** prompt: the kernel's prompt when the code was run, if not the usual one. */
+    | { kind: 'input'; code: string; prompt?: string }
     | { kind: 'output'; text: string }
     | { kind: 'prompt'; prompt: string; password: boolean; answer?: string; state: 'open' | 'answered' | 'cancelled' }
     | { kind: 'info'; text: string; tone?: 'error' | 'muted' };
@@ -40,6 +41,8 @@ export type ToView =
           /** e.g. "R 4.5.3" */
           version: string | undefined;
           queued: number;
+          /** The kernel's current prompt, if not the usual one ("Browse[1]>"). */
+          prompt?: string;
       }
     | { type: 'transcript'; session: string; items: TranscriptItem[] }
     | { type: 'ops'; session: string; ops: TranscriptOp[] }
