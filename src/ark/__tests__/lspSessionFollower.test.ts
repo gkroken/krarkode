@@ -53,9 +53,14 @@ describe('LspSessionFollower', () => {
         });
         const follower = new LspSessionFollower(async () => rFile, restart, (err) => errors.push(err));
         await follower.update();
+        expect(errors).toHaveLength(1);
+        // The same session again: the failed restart is retried (krarkode-760d3cf-N1).
+        await follower.update();
+        expect(errors).toHaveLength(2);
+        expect(restart).toHaveBeenCalledTimes(2);
         rFile = 'b';
         await follower.update();
-        expect(errors).toHaveLength(1);
-        expect(restart).toHaveBeenCalledTimes(2);
+        expect(errors).toHaveLength(2);
+        expect(restart).toHaveBeenCalledTimes(3);
     });
 });

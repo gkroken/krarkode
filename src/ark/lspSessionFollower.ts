@@ -31,6 +31,8 @@ export class LspSessionFollower {
                 this.current = next;
                 await this.restart();
             } catch (err) {
+                // Forget it, so the next session event tries again (krarkode-760d3cf-N1).
+                this.current = undefined;
                 this.onError(err);
             }
         });
