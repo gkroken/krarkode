@@ -1,9 +1,11 @@
-"""Positron's Data Explorer for pandas, for krarkode's Python sessions.
+"""Positron's Data Explorer for pandas and polars, for krarkode's Python sessions.
 
 Our own implementation of the "positron.dataExplorer" comm protocol (the one Ark speaks
 for R's View()), so a DataFrame or Series opens in the same Data Explorer as an R data
 frame: scrolling, sorting, row filters, column search, summary statistics, histograms,
 frequency tables and export. Opened from Variables (the table icon) or with %view.
+This module has the protocol and the pandas tables; krarkode_data_polars has the polars
+ones, computed with polars itself (a polars session needs neither pandas nor numpy).
 
 Values, schemas and profiles have the shapes Ark returns (captured from Ark itself), so
 the frontend can't tell them apart, except where Python differs: a missing float is NaN
@@ -14,23 +16,26 @@ import math
 import re
 import sys
 
-# pandas and numpy, imported only once a table is opened (load): a session that never
-# uses pandas doesn't pay for importing it, and has no DataFrame to show anyway.
+# pandas and numpy, imported only once a pandas table is opened (load): a session that
+# never uses pandas doesn't pay for importing it, and has no DataFrame to show anyway.
 np = pd = None
+# The scalar types format_value treats as numbers: Python's, and numpy's once loaded.
+BOOLS, INTS, FLOATS = (bool,), (int,), (float,)
 
 
 def load():
-    global np, pd
+    global np, pd, BOOLS, INTS, FLOATS
     if pd is None:
         import numpy
         import pandas
 
         np, pd = numpy, pandas
+        BOOLS, INTS, FLOATS = (bool, np.bool_), (int, np.integer), (float, np.floating)
 
 TARGET = "positron.dataExplorer"
 
 # Special values, as the frontend draws them (statsFormatters.formatSpecialValue).
-NA, NAN, NAT, NONE, INF, NEG_INF = 1, 2, 3, 4, 10, 11
+NULL, NA, NAN, NAT, NONE, INF, NEG_INF = 0, 1, 2, 3, 4, 10, 11
 
 ROW_FILTER_TYPES = [
     "between", "compare", "is_empty", "is_false", "is_null", "is_true",
@@ -42,11 +47,28 @@ PROFILE_TYPES = [
 ]
 
 
+def library(obj):
+    """"pandas" or "polars" if obj is a DataFrame or Series of that library, else None.
+    Only libraries the user's code has imported are checked: this never imports one."""
+    for name in ("pandas", "polars"):
+        module = sys.modules.get(name)
+        if module is not None and isinstance(obj, (getattr(module, "DataFrame", ()), getattr(module, "Series", ()))):
+            return name
+    return None
+
+
 def viewable(obj):
-    """Whether the Data Explorer can show obj: a pandas DataFrame or Series (only once
-    the user's code has imported pandas; this never imports it)."""
-    pandas = sys.modules.get("pandas")
-    return pandas is not None and isinstance(obj, (getattr(pandas, "DataFrame", ()), getattr(pandas, "Series", ())))
+    """Whether the Data Explorer can show obj: a pandas or polars DataFrame or Series."""
+    return library(obj) is not None
+
+
+def new_table(obj, name):
+    """The Table for obj, from the module for its library."""
+    if library(obj) == "polars":
+        import krarkode_data_polars
+
+        return krarkode_data_polars.Table(obj, name)
+    return Table(obj, name)
 
 
 def as_frame(obj):
@@ -117,11 +139,12 @@ def _special(value):
     """The special-value code for value, or None if it is an ordinary value."""
     if value is None:
         return NONE
-    if value is pd.NA:
-        return NA
-    if value is pd.NaT or (isinstance(value, np.datetime64) and np.isnat(value)):
-        return NAT
-    if isinstance(value, (float, np.floating)):
+    if pd is not None:
+        if value is pd.NA:
+            return NA
+        if value is pd.NaT or (isinstance(value, np.datetime64) and np.isnat(value)):
+            return NAT
+    if isinstance(value, FLOATS):
         if math.isnan(value):
             return NAN
         if math.isinf(value):
@@ -150,9 +173,9 @@ def format_number(value, options):
     small = options.get("small_num_digits", 4)
     integral = options.get("max_integral_digits", 7)
     sep = options.get("thousands_sep") or ""
-    if isinstance(value, (bool, np.bool_)):
+    if isinstance(value, BOOLS):
         return str(bool(value))
-    if isinstance(value, (int, np.integer)):
+    if isinstance(value, INTS):
         return _thousands(str(int(value)), sep)
     value = float(value)
     magnitude = abs(value)
@@ -171,9 +194,9 @@ def format_value(value, options):
     if special is not None:
         return special
     limit = options.get("max_value_length", 1000)
-    if isinstance(value, (bool, np.bool_, int, np.integer, float, np.floating)):
+    if isinstance(value, BOOLS + INTS + FLOATS):
         text = format_number(value, options)
-    elif isinstance(value, pd.Timestamp):
+    elif pd is not None and isinstance(value, pd.Timestamp):
         text = value.isoformat(sep=" ") if value.tz is not None or value.nanosecond else str(value)
     else:
         try:
@@ -502,12 +525,51 @@ def fingerprint(frame):
     return meta, digest
 
 
+def table_state(table, num_rows, unfiltered_rows, columns, has_row_labels):
+    """A table's get_state reply (num_rows: after its row filters)."""
+    return {
+        "display_name": table.name,
+        "table_shape": {"num_rows": int(num_rows), "num_columns": int(columns)},
+        "table_unfiltered_shape": {"num_rows": int(unfiltered_rows), "num_columns": int(columns)},
+        "has_row_labels": has_row_labels,
+        "column_filters": [],
+        "row_filters": table.row_filters,
+        "sort_keys": table.sort_keys,
+        "supported_features": {
+            "search_schema": {
+                "support_status": "supported",
+                "supported_types": [
+                    {"column_filter_type": "text_search", "support_status": "supported"},
+                    {"column_filter_type": "match_data_types", "support_status": "supported"},
+                ],
+            },
+            "set_column_filters": {"support_status": "unsupported", "supported_types": []},
+            "set_row_filters": {
+                "support_status": "supported",
+                "supports_conditions": "supported",
+                "supported_types": [{"row_filter_type": t, "support_status": "supported"} for t in ROW_FILTER_TYPES],
+            },
+            "get_column_profiles": {
+                "support_status": "supported",
+                "supported_types": [{"profile_type": t, "support_status": "supported"} for t in PROFILE_TYPES],
+            },
+            "set_sort_columns": {"support_status": "supported"},
+            "export_data_selection": {"support_status": "supported", "supported_formats": ["csv", "tsv", "html"]},
+            "convert_to_code": {"support_status": "unsupported", "code_syntaxes": []},
+        },
+        "connected": True,
+        "error_message": None,
+    }
+
+
 # --- One table ---------------------------------------------------------------------
 
 
 class Table:
     """The state of one open Data Explorer: the data, its sort keys and row filters, and
     the resulting row order (positions into the data), computed when needed."""
+
+    LIBRARY = "pandas"
 
     def __init__(self, obj, name):
         load()
@@ -574,39 +636,8 @@ class Table:
     def state(self):
         rows, columns = self.frame.shape
         index = self.frame.index
-        return {
-            "display_name": self.name,
-            "table_shape": {"num_rows": int(len(self.rows)), "num_columns": int(columns)},
-            "table_unfiltered_shape": {"num_rows": int(rows), "num_columns": int(columns)},
-            "has_row_labels": not (isinstance(index, pd.RangeIndex) and index.start == 0 and index.step == 1),
-            "column_filters": [],
-            "row_filters": self.row_filters,
-            "sort_keys": self.sort_keys,
-            "supported_features": {
-                "search_schema": {
-                    "support_status": "supported",
-                    "supported_types": [
-                        {"column_filter_type": "text_search", "support_status": "supported"},
-                        {"column_filter_type": "match_data_types", "support_status": "supported"},
-                    ],
-                },
-                "set_column_filters": {"support_status": "unsupported", "supported_types": []},
-                "set_row_filters": {
-                    "support_status": "supported",
-                    "supports_conditions": "supported",
-                    "supported_types": [{"row_filter_type": t, "support_status": "supported"} for t in ROW_FILTER_TYPES],
-                },
-                "get_column_profiles": {
-                    "support_status": "supported",
-                    "supported_types": [{"profile_type": t, "support_status": "supported"} for t in PROFILE_TYPES],
-                },
-                "set_sort_columns": {"support_status": "supported"},
-                "export_data_selection": {"support_status": "supported", "supported_formats": ["csv", "tsv", "html"]},
-                "convert_to_code": {"support_status": "unsupported", "code_syntaxes": []},
-            },
-            "connected": True,
-            "error_message": None,
-        }
+        labels = not (isinstance(index, pd.RangeIndex) and index.start == 0 and index.step == 1)
+        return table_state(self, len(self.rows), rows, columns, labels)
 
     def schema(self, column_indices):
         count = self.frame.shape[1]
@@ -758,11 +789,14 @@ class DataExplorer:
         """Opens obj (a DataFrame or Series) in a new Data Explorer; path ([name, ...]
         into the namespace) is where to find it again after each cell."""
         if not viewable(obj):
-            raise TypeError(f"{type(obj).__name__} can't be shown in the Data Explorer (only pandas DataFrames and Series)")
+            raise TypeError(
+                f"{type(obj).__name__} can't be shown in the Data Explorer (only pandas or polars DataFrames and Series)"
+            )
+        table = new_table(obj, title)
         comm = self._new_comm(title)
-        table = Table(obj, title)
         self.open_tables[comm.comm_id] = (comm, table, path)
-        comm.on_msg(lambda msg: self.on_msg(comm, table, msg))
+        # The table is looked up for each message: post_run can replace it.
+        comm.on_msg(lambda msg: self._on_comm_msg(comm, msg))
         comm.on_close(lambda _msg: self.open_tables.pop(comm.comm_id, None))
         return comm
 
@@ -789,6 +823,11 @@ class DataExplorer:
         if method == "export_data_selection":
             return table.export(params.get("selection") or {}, params.get("format", "csv"))
         raise UnknownMethod(method)
+
+    def _on_comm_msg(self, comm, msg):
+        entry = self.open_tables.get(comm.comm_id)
+        if entry is not None:
+            self.on_msg(comm, entry[1], msg)
 
     def on_msg(self, comm, table, msg):
         data = msg.get("content", {}).get("data", {}) or {}
@@ -818,7 +857,8 @@ class DataExplorer:
     def post_run(self, resolve):
         """After each cell: each open table follows its variable (resolve(path) finds it
         again). Changed data refreshes the view; a variable that is gone, or no longer a
-        table, closes its Data Explorer."""
+        table, closes its Data Explorer. A variable that is now a table of the other
+        library (df = df.to_pandas()) gets a new table, as a schema change."""
         for comm_id, (comm, table, path) in list(self.open_tables.items()):
             if path is None:
                 continue
@@ -831,7 +871,11 @@ class DataExplorer:
                     self.open_tables.pop(comm_id, None)
                     comm.close()
                     continue
-                event = table.follow(obj)
+                if library(obj) != table.LIBRARY:
+                    self.open_tables[comm_id] = (comm, new_table(obj, table.name), path)
+                    event = "schema_update"
+                else:
+                    event = table.follow(obj)
                 if event:
                     comm.send({"jsonrpc": "2.0", "method": event, "params": {}})
             except Exception:

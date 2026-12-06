@@ -74,13 +74,18 @@ pull requests. The rest is Atelier's own.
   scripts from the web (folium) stays as text: the Viewer allows only inline and local
   scripts (and eval, which Vega needs). `krarkode.runPythonSelection` takes an optional
   code string, as `krarkode.runSelection` does (Atelier sends Quarto's Python cells
-  through it). A pandas DataFrame or Series opens in the **Data Explorer** (the table
+  through it). A pandas or polars DataFrame or Series opens in the **Data Explorer** (the table
   button in Variables, or `%view df` in the Console), the same one R's `View()` uses:
   scrolling, sorting, row filters, column search, summary statistics, histograms,
   frequency tables, export. `resources/python/krarkode_data.py` answers Ark's
-  `positron.dataExplorer` comm for pandas (replies shaped like Ark's, captured from it),
+  `positron.dataExplorer` comm (replies shaped like Ark's, captured from it), and
+  `krarkode_data_polars.py` computes polars tables with polars itself, so a polars-only
+  environment needs neither pandas nor numpy (polars' meanings stay: NaN is a number,
+  not missing, and a polars frame has no row labels). Each table
   follows the variable after each cell (edits in place, new columns), and closes when
   the variable goes. To keep cells fast, a big table (over about 2 million numbers, or
   50,000 text values) is checked for in-place edits by evenly spread sample rows: an
-  edit between them shows at the next change seen, or with the panel's Refresh. It imports pandas only once a table is opened. Not yet: polars,
+  edit between them shows at the next change seen, or with the panel's Refresh; past 200
+  columns, evenly spread columns are checked too. It imports pandas or polars only once
+  a table of that library is opened. Not yet: lazy frames (`LazyFrame`, collect first),
   and "Code" (convert to code) for Python.

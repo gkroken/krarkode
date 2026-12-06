@@ -1,0 +1,5 @@
+# The Data Explorer's polars tests (resources/python/test_krarkode_data_polars.py),
+# pinned by hash: change a version and its hashes together. polars 2 is a pure-Python
+# package plus its compiled runtime.
+polars==2.2.0 --hash=sha256:892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f
+polars-runtime-32==2.2.0 --hash=sha256:4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9

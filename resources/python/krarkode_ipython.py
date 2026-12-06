@@ -13,7 +13,7 @@
 # other display output with inline scripts. matplotlib needs nothing: its inline
 # backend's PNGs go to Plots like any kernel's images.
 #
-# The Data Explorer (krarkode_data): a pandas DataFrame or Series opens in it from
+# The Data Explorer (krarkode_data): a pandas or polars DataFrame or Series opens in it from
 # Variables (its "view" request) or with %view, as R's View() does.
 
 import itertools
