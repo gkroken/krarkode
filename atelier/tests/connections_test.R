@@ -102,6 +102,16 @@ rm(con2)
 sync()
 check("removing the variable closes it", host2 %in% closed, closed)
 
+forced <- FALSE
+delayedAssign("lazy_con", {
+  forced <<- TRUE
+  pg()
+})
+sync()
+check("a lazy binding isn't forced to look for a connection (rlang installed)",
+      !forced && !exists("lazy_con", envir = registry), forced)
+rm(lazy_con)
+
 con3 <- pg()
 sync()
 opened$con3$disconnect()

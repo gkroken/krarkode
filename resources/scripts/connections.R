@@ -219,7 +219,16 @@ local({
     }
     env <- globalenv()
     seen <- character()
-    for (name in ls(env)) {
+    names <- ls(env)
+    # Lazy bindings (delayedAssign, drake's loadd(lazy = "promise")) are left alone:
+    # get() would force them. Base R can't tell without forcing; rlang can, and is
+    # nearly always installed (dbplyr and drake need it). Without it they're forced.
+    lazy <- if (length(names) && requireNamespace("rlang", quietly = TRUE)) {
+      names[rlang::env_binding_are_lazy(env, names)]
+    } else {
+      character()
+    }
+    for (name in setdiff(names, lazy)) {
       if (bindingIsActive(name, env)) next
       x <- get(name, envir = env, inherits = FALSE)
       if (!is_connection(x)) next
