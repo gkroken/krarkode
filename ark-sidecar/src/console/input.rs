@@ -106,7 +106,7 @@ pub(crate) fn read_input(
                     print_raw("\n");
                     return InputOutcome::Cancelled;
                 }
-                ConsoleUiEvent::PromptChanged { .. } => {}
+                ConsoleUiEvent::PromptChanged { .. } | ConsoleUiEvent::Notebook(_) => {}
                 other => {
                     print_raw("\n");
                     return InputOutcome::Event(other);

@@ -4,6 +4,7 @@
 import * as cp from 'child_process';
 import * as readline from 'readline';
 import type { CompletionItem } from '../html/console/protocol';
+import type { JupyterOutput } from '../notebook/outputs';
 
 export type ReplEvent =
     | { type: 'ready'; r_version: string | null; version?: string | null; completion: boolean }
@@ -14,6 +15,9 @@ export type ReplEvent =
     /** The kernel's prompt changed (Ark's prompt_state). */
     | { type: 'prompt'; input: string; continuation: string }
     | { type: 'disconnected'; message: string }
+    /** Notebook mode (--notebook): the running cell's number, and its outputs as they are. */
+    | { type: 'execution_count'; count: number }
+    | { type: 'cell_output'; output: JupyterOutput }
     /** The process exited (not a sidecar event: made here). */
     | { type: 'exit'; code: number | null };
 
@@ -32,10 +36,14 @@ export function spawnRepl(
     language: 'r' | 'python',
     env: NodeJS.ProcessEnv,
     onStderr: (line: string) => void,
+    notebook = false,
 ): ReplProcess {
     const args = ['repl', '--connection-file', connectionFile, '--language', language];
     if (uiRpcSocket) {
         args.push('--ui-rpc-socket', uiRpcSocket);
+    }
+    if (notebook) {
+        args.push('--notebook');
     }
     const child = cp.spawn(sidecarPath, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
     readline.createInterface({ input: child.stderr }).on('line', onStderr);

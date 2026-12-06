@@ -40,6 +40,8 @@
   "activationEvents": [
     "onLanguage:r",
     "onLanguage:rmd",
+    "onNotebook:jupyter-notebook",
+    "onNotebookSerializer:jupyter-notebook",
     "onWebviewPanel:arkPlotManager",
     "onWebviewPanel:krarkode.help",
     "onWebviewPanel:krarkodeDataExplorer"
@@ -70,6 +72,13 @@
       ]
     },
     "menus": {
+      "notebook/toolbar": [
+        {
+          "command": "krarkode.notebook.restartKernel",
+          "when": "notebookKernel =~ /\\/krarkode$/",
+          "group": "navigation/execute@2"
+        }
+      ],
       "view/title": [
         {
           "command": "krarkode.viewer.openInEditor",
@@ -414,6 +423,13 @@
         "category": "Krarkode"
       },
       {
+        "command": "krarkode.notebook.restartKernel",
+        "title": "Restart Notebook Kernel",
+        "category": "Krarkode",
+        "icon": "$(debug-restart)",
+        "enablement": "notebookKernel =~ /\\/krarkode$/"
+      },
+      {
         "command": "krarkode.runPythonSelection",
         "title": "Run Python Line or Selection in the Console",
         "category": "Krarkode",
@@ -622,7 +638,19 @@
         "command": "krarkode.runSelection",
         "key": "ctrl+enter",
         "mac": "cmd+enter",
-        "when": "editorTextFocus && editorLangId == r"
+        "when": "editorTextFocus && editorLangId == r && !notebookEditorFocused"
+      },
+      {
+        "command": "notebook.cell.execute",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "notebookEditorFocused && notebookCellType == code && notebookKernel =~ /\\/krarkode$/ && !findInputFocussed && !replaceInputFocussed"
+      },
+      {
+        "command": "notebook.cell.execute",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "notebookEditorFocused && notebookCellType == code && !notebookKernel && !findInputFocussed && !replaceInputFocussed"
       },
       {
         "command": "krarkode.runSelection",

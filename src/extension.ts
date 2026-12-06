@@ -23,6 +23,7 @@ import { invalidateRBinaryCache } from './rBinaryResolver';
 import { UiRpcServer } from './ark/uiRpcServer';
 import { VscodeUiHost } from './ark/vscodeUiHost';
 import { ConsoleView } from './console/consoleView';
+import { NotebookKernels } from './notebook/notebookController';
 
 let sessionManager: ArkSessionManager | undefined;
 let languageService: ArkLanguageService | undefined;
@@ -60,6 +61,11 @@ export function activate(context: vscode.ExtensionContext): void {
     // Create HTML viewer for ShowHtmlFile events
     htmlViewer = new HtmlViewer();
     context.subscriptions.push(htmlViewer);
+
+    // Jupyter notebooks run by Ark and ipykernel ("R (Ark)" and "Python" kernels).
+    context.subscriptions.push(
+        new NotebookKernels((message) => getLogger().log('runtime', LogCategory.Core, 'info', message)),
+    );
 
     // Create plot manager for display_data plots
     plotManager = new PlotManager(plotBackend);

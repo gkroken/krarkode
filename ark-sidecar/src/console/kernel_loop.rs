@@ -341,8 +341,12 @@ pub(crate) async fn run_kernel_loop(
                             continue;
                         }
 
-                        // Format and send displayable output
-                        if is_our_exec {
+                        // Format and send displayable output: a notebook's as it is.
+                        if is_our_exec && super::output::notebook_mode() {
+                            if let Some(event) = super::output::notebook_event(&message.content) {
+                                let _ = ui_event_tx.send(ConsoleUiEvent::Notebook(event));
+                            }
+                        } else if is_our_exec {
                             if let Some(text) = format_iopub_content(&message.content) {
                                 let _ = ui_event_tx.send(ConsoleUiEvent::Output(text));
                             }

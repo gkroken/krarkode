@@ -24,6 +24,69 @@ pub(crate) enum ConsoleUiEvent {
     /// The kernel's prompt changed: Ark's `prompt_state` (on the UI comm), e.g.
     /// "Browse[1]> " inside `browser()`, "> " again after it.
     PromptChanged { input: String, continuation: String },
+    /// Notebook mode: an event for the notebook as it is (see `notebook_event`).
+    Notebook(serde_json::Value),
+}
+
+static NOTEBOOK: AtomicBool = AtomicBool::new(false);
+
+/// Notebook mode: outputs go out as Jupyter outputs (`notebook_event`), not as text.
+pub(crate) fn set_notebook(on: bool) {
+    NOTEBOOK.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn notebook_mode() -> bool {
+    NOTEBOOK.load(Ordering::Relaxed)
+}
+
+/// An iopub message of the running cell as a notebook event: its output in nbformat's
+/// shape ({"type": "cell_output", "output": {"output_type": "stream" | "display_data" |
+/// "update_display_data" | "execute_result" | "error" | "clear_output", ...}}), with a
+/// display's id at the top ("display_id") for update_display_data; or the cell's
+/// execution count ({"type": "execution_count", "count": 3}).
+pub(crate) fn notebook_event(content: &JupyterMessageContent) -> Option<serde_json::Value> {
+    use serde_json::json;
+    let display_id = |transient: Option<&runtimelib::Transient>| {
+        transient.and_then(|t| t.display_id.clone())
+    };
+    let output = match content {
+        JupyterMessageContent::ExecuteInput(input) => {
+            return Some(json!({ "type": "execution_count", "count": input.execution_count }));
+        }
+        JupyterMessageContent::StreamContent(stream) => json!({
+            "output_type": "stream",
+            "name": match stream.name { runtimelib::Stdio::Stderr => "stderr", runtimelib::Stdio::Stdout => "stdout" },
+            "text": stream.text,
+        }),
+        JupyterMessageContent::DisplayData(display) => json!({
+            "output_type": "display_data",
+            "data": display.data,
+            "metadata": display.metadata,
+            "display_id": display_id(display.transient.as_ref()),
+        }),
+        JupyterMessageContent::UpdateDisplayData(update) => json!({
+            "output_type": "update_display_data",
+            "data": update.data,
+            "metadata": update.metadata,
+            "display_id": update.transient.display_id,
+        }),
+        JupyterMessageContent::ExecuteResult(result) => json!({
+            "output_type": "execute_result",
+            "execution_count": result.execution_count,
+            "data": result.data,
+            "metadata": result.metadata,
+            "display_id": display_id(result.transient.as_ref()),
+        }),
+        JupyterMessageContent::ErrorOutput(error) => json!({
+            "output_type": "error",
+            "ename": error.ename,
+            "evalue": error.evalue,
+            "traceback": error.traceback,
+        }),
+        JupyterMessageContent::ClearOutput(clear) => json!({ "output_type": "clear_output", "wait": clear.wait }),
+        _ => return None,
+    };
+    Some(json!({ "type": "cell_output", "output": output }))
 }
 
 /// The prompts in an iopub comm message, if it is Ark's `prompt_state` event. Every
@@ -200,6 +263,36 @@ fn format_kernel_traceback(error: &runtimelib::ErrorOutput) -> String {
 mod tests {
     use super::*;
     use runtimelib::{ExecuteResult, ExecutionCount, StreamContent};
+
+    #[test]
+    fn notebook_events_keep_jupyter_outputs_as_they_are() {
+        use serde_json::json;
+        let media: runtimelib::media::Media =
+            serde_json::from_value(json!({ "image/png": "iVBORw0KGgo=", "text/plain": "<Figure>" })).unwrap();
+        let mut display = runtimelib::DisplayData::new(media.clone());
+        display.transient = Some(runtimelib::Transient { display_id: Some("d1".into()) });
+        let event = notebook_event(&JupyterMessageContent::DisplayData(display)).unwrap();
+        assert_eq!(event["type"], "cell_output");
+        assert_eq!(event["output"]["output_type"], "display_data");
+        assert_eq!(event["output"]["data"]["image/png"], "iVBORw0KGgo=");
+        assert_eq!(event["output"]["data"]["text/plain"], "<Figure>");
+        assert_eq!(event["output"]["display_id"], "d1");
+
+        let stream = runtimelib::StreamContent { name: runtimelib::Stdio::Stderr, text: "warn\n".into() };
+        assert_eq!(
+            notebook_event(&JupyterMessageContent::StreamContent(stream)).unwrap(),
+            json!({ "type": "cell_output", "output": { "output_type": "stream", "name": "stderr", "text": "warn\n" } })
+        );
+        let error = runtimelib::ErrorOutput { ename: "ValueError".into(), evalue: "bad".into(), traceback: vec!["tb".into()] };
+        assert_eq!(notebook_event(&JupyterMessageContent::ErrorOutput(error)).unwrap()["output"]["traceback"], json!(["tb"]));
+        assert_eq!(
+            notebook_event(&JupyterMessageContent::ClearOutput(runtimelib::ClearOutput { wait: true })).unwrap()["output"],
+            json!({ "output_type": "clear_output", "wait": true })
+        );
+        let status = runtimelib::Status { execution_state: runtimelib::ExecutionState::Idle };
+        assert!(notebook_event(&JupyterMessageContent::Status(status)).is_none());
+    }
+
 
     fn comm_msg(data: serde_json::Value) -> JupyterMessageContent {
         JupyterMessageContent::CommMsg(runtimelib::CommMsg {

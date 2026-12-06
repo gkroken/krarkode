@@ -49,6 +49,23 @@ pull requests. The rest is Atelier's own.
 - `krarkode.runSelection` takes an optional code string, so other extensions can run
   code in the Console (Atelier forwards Quarto's R cells through it).
 - After a window reload the Console shows the running session again.
+- **Jupyter notebooks** (`src/notebook`, the sidecar's `repl --notebook`): a `.ipynb`
+  runs without the Jupyter extension, as in Positron. One kernel controller,
+  "krarkode", which VS Code picks by itself (it picks one only when exactly one
+  matches); its label follows the notebook: "R (Ark)" for an R notebook (Ark in
+  `--session-mode notebook`), "Python" for a Python one (ipykernel in the same Python
+  as the Console's, offering to install ipykernel), from the notebook's kernelspec or
+  language_info, else its cells. Each open notebook has its own kernel, a child of the
+  extension host with a signed connection (a random key), separate from the Console's
+  sessions; closing the notebook stops it. Outputs go to the notebook as the kernel
+  sends them (the sidecar passes Jupyter outputs through instead of making text), so
+  VS Code's own renderers draw them: text, HTML tables, PNG plots, errors with their
+  tracebacks; clear_output and update_display_data work within a cell. Saving writes
+  them as Jupyter does (execution counts, mime bundles). `input()`/`readline()` ask in
+  an input box; Interrupt, a Restart button in the notebook toolbar, and a kernel that
+  dies (reported in the cell, the next run starts a new one). After an error the rest of
+  a Run All is not run. Ctrl+Enter runs the cell (VS Code's default would insert a
+  cell), and R's Ctrl+Enter to the Console no longer applies inside a notebook.
 - **Python sessions in the Console** (`src/python`, the sidecar's `repl --language
   python`), next to R sessions: "+" asks R or Python, or "Krarkode: Create Python
   Session". The kernel is ipykernel, in the Python the Python extension has selected

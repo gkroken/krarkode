@@ -20,6 +20,10 @@
 //   {"type": "completions", "id": 1, "items": [{"value", "description", "start", "end"}]}
 //   {"type": "is_complete", "id": 2, "complete": true}
 //   {"type": "disconnected", "message": "..."}     the kernel is gone; the process exits
+// With --notebook, instead of "output" (and without completion):
+//   {"type": "execution_count", "count": 3}        the running cell's number
+//   {"type": "cell_output", "output": {"output_type": ..., ...}}   a Jupyter output as it is
+//                                                  (output.rs notebook_event)
 // Logs go to stderr.
 
 use std::io::Write;
@@ -80,6 +84,7 @@ pub(crate) fn ui_event_json(event: &ConsoleUiEvent) -> Value {
         ConsoleUiEvent::PromptChanged { input, continuation } => {
             json!({ "type": "prompt", "input": input, "continuation": continuation })
         }
+        ConsoleUiEvent::Notebook(event) => event.clone(),
     }
 }
 
@@ -94,11 +99,13 @@ pub(crate) async fn run_repl(
     session_id: &str,
     ui_rpc_socket: Option<&str>,
     language: &str,
+    notebook: bool,
 ) -> Result<()> {
-    info!(mode = "repl", language, "Sidecar: starting REPL mode");
+    info!(mode = "repl", language, notebook, "Sidecar: starting REPL mode");
     let is_r = language == "r";
     super::output::set_r_errors(is_r);
-    super::output::set_images_to_plots(true);
+    super::output::set_images_to_plots(!notebook);
+    super::output::set_notebook(notebook);
 
     let ui_rpc = match ui_rpc_socket {
         Some(path) => match UiRpcClient::connect(path).await {
@@ -116,7 +123,13 @@ pub(crate) async fn run_repl(
         .context("Failed to connect iopub")?;
     // R: Ark's language server completes, and R reports its version. Other kernels:
     // the Jupyter protocol's complete_request and kernel_info.
-    let (lsp_client, kernel_completer, r_version, version) = if is_r {
+    let (lsp_client, kernel_completer, r_version, version) = if notebook {
+        // A notebook completes through VS Code's own language support, and its first
+        // cell is [1]: R's version would be asked with an execution that counts, so
+        // it isn't asked; kernel_info (the kernel's version, any kernel) doesn't count.
+        let version = kernel_version(connection_info, session_id).await.ok();
+        (None, None, None, version)
+    } else if is_r {
         let lsp_client = match init_lsp(connection_info, session_id, &mut iopub).await {
             Ok(client) => Some(Arc::new(client)),
             Err(err) => {

@@ -105,6 +105,11 @@ pub(crate) enum Command {
         /// Python's own traceback)
         #[arg(long, default_value = "r")]
         language: String,
+
+        /// For a notebook: each output as a Jupyter output ({"type": "cell_output"}),
+        /// images included, instead of text for the Console; no completion
+        #[arg(long)]
+        notebook: bool,
     },
 }
 
