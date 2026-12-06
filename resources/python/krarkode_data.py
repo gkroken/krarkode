@@ -462,11 +462,28 @@ def _cost(dtype):
     return 1 if getattr(dtype, "kind", "O") in "biufcmM" else TEXT_WEIGHT
 
 
+class Layout:
+    """A table's columns and their types, compared without turning 100,000 column names
+    into strings after every cell (Index.equals and Series.equals: a few ms; str() of
+    each was 200 ms for such a frame, krarkode-c7555e3-N1)."""
+
+    def __init__(self, frame):
+        self.columns = frame.columns
+        self.dtypes = frame.dtypes
+
+    def __eq__(self, other):
+        return (
+            isinstance(other, Layout)
+            and self.columns.equals(other.columns)
+            and self.dtypes.equals(other.dtypes)
+        )
+
+
 def fingerprint(frame):
     """What a table looked like: its shape, columns, dtypes and a hash of its values
     (all of them, or a bounded sample; see FINGERPRINT_BUDGET). The digest is None when
     the values can't be hashed (lists in a column, say): such a table counts as changed."""
-    meta = (frame.shape, tuple(map(str, frame.columns)), tuple(map(str, frame.dtypes)))
+    meta = (frame.shape, Layout(frame))
     try:
         # Strided slices are views: choosing the sample costs nothing. The last row is
         # hashed as well, so an edit to the first or last row is always seen.
@@ -513,7 +530,7 @@ class Table:
         now = fingerprint(frame)
         if obj is self.obj and now == self.fingerprint and now[1] is not None:
             return None
-        same_columns = now[0][1:] == self.fingerprint[0][1:]
+        same_columns = now[0][1] == self.fingerprint[0][1]
         self.obj, self.frame, self._rows, self.fingerprint = obj, frame, None, now
         if same_columns:
             return "data_update"

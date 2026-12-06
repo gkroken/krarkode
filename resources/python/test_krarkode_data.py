@@ -335,6 +335,14 @@ class Comms(unittest.TestCase):
         self.assertNotEqual(kd.fingerprint(small), before)
         self.assertIsNone(kd.fingerprint(pd.DataFrame({"l": [[1], [2]]}))[1])
 
+    def test_layout_compares_columns_and_types(self):
+        kd.load()
+        a = pd.DataFrame({"x": [1, 2], "y": ["a", "b"]})
+        self.assertEqual(kd.Layout(a), kd.Layout(a.copy()))
+        self.assertNotEqual(kd.Layout(a), kd.Layout(a.rename(columns={"y": "z"})))
+        self.assertNotEqual(kd.Layout(a), kd.Layout(a.astype({"x": float})))
+        self.assertEqual(kd.fingerprint(a), kd.fingerprint(a.copy()))
+
     def test_only_tables(self):
         with self.assertRaises(TypeError):
             self.explorer.view([1, 2], "x")
