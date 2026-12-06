@@ -1,0 +1,751 @@
+"""Positron's Data Explorer for pandas, for krarkode's Python sessions.
+
+Our own implementation of the "positron.dataExplorer" comm protocol (the one Ark speaks
+for R's View()), so a DataFrame or Series opens in the same Data Explorer as an R data
+frame: scrolling, sorting, row filters, column search, summary statistics, histograms,
+frequency tables and export. Opened from Variables (the table icon) or with %view.
+
+Values, schemas and profiles have the shapes Ark returns (captured from Ark itself), so
+the frontend can't tell them apart, except where Python differs: a missing float is NaN
+(code 2), None is None (4), pd.NA is NA (1) and NaT is NaT (3).
+"""
+
+import math
+import re
+import sys
+
+# pandas and numpy, imported only once a table is opened (load): a session that never
+# uses pandas doesn't pay for importing it, and has no DataFrame to show anyway.
+np = pd = None
+
+
+def load():
+    global np, pd
+    if pd is None:
+        import numpy
+        import pandas
+
+        np, pd = numpy, pandas
+
+TARGET = "positron.dataExplorer"
+
+# Special values, as the frontend draws them (statsFormatters.formatSpecialValue).
+NA, NAN, NAT, NONE, INF, NEG_INF = 1, 2, 3, 4, 10, 11
+
+ROW_FILTER_TYPES = [
+    "between", "compare", "is_empty", "is_false", "is_null", "is_true",
+    "not_between", "not_empty", "not_null", "search", "set_membership",
+]
+PROFILE_TYPES = [
+    "null_count", "summary_stats", "small_histogram", "small_frequency_table",
+    "large_histogram", "large_frequency_table",
+]
+
+
+def viewable(obj):
+    """Whether the Data Explorer can show obj: a pandas DataFrame or Series (only once
+    the user's code has imported pandas; this never imports it)."""
+    pandas = sys.modules.get("pandas")
+    return pandas is not None and isinstance(obj, (getattr(pandas, "DataFrame", ()), getattr(pandas, "Series", ())))
+
+
+def as_frame(obj):
+    if isinstance(obj, pd.Series):
+        return obj.to_frame(name=obj.name if obj.name is not None else "value")
+    return obj
+
+
+# --- Types -------------------------------------------------------------------------
+
+
+def display_type(series):
+    """Positron's display type for a column, from its dtype (object columns by their
+    values, as pandas infers them)."""
+    dtype = series.dtype
+    if isinstance(dtype, pd.CategoricalDtype):
+        return "string"
+    if pd.api.types.is_bool_dtype(dtype):
+        return "boolean"
+    if pd.api.types.is_integer_dtype(dtype):
+        return "integer"
+    if pd.api.types.is_float_dtype(dtype):
+        return "floating"
+    if pd.api.types.is_datetime64_any_dtype(dtype):
+        return "datetime"
+    if pd.api.types.is_timedelta64_dtype(dtype):
+        return "interval"
+    if pd.api.types.is_string_dtype(dtype) and not pd.api.types.is_object_dtype(dtype):
+        return "string"
+    if pd.api.types.is_object_dtype(dtype):
+        inferred = pd.api.types.infer_dtype(series.head(1000), skipna=True)
+        return {
+            "string": "string",
+            "empty": "string",
+            "boolean": "boolean",
+            "integer": "integer",
+            "floating": "floating",
+            "mixed-integer-float": "floating",
+            "decimal": "decimal",
+            "date": "date",
+            "datetime": "datetime",
+            "datetime64": "datetime",
+            "time": "time",
+            "timedelta": "interval",
+        }.get(inferred, "object")
+    return "unknown"
+
+
+def column_schema(frame, index):
+    series = frame.iloc[:, index]
+    dtype = series.dtype
+    schema = {
+        "column_name": str(frame.columns[index]),
+        "column_index": index,
+        "type_name": str(dtype),
+        "type_display": display_type(series),
+    }
+    timezone = getattr(dtype, "tz", None)
+    if timezone is not None:
+        schema["timezone"] = str(timezone)
+    return schema
+
+
+# --- Formatting --------------------------------------------------------------------
+
+
+def _special(value):
+    """The special-value code for value, or None if it is an ordinary value."""
+    if value is None:
+        return NONE
+    if value is pd.NA:
+        return NA
+    if value is pd.NaT or (isinstance(value, np.datetime64) and np.isnat(value)):
+        return NAT
+    if isinstance(value, (float, np.floating)):
+        if math.isnan(value):
+            return NAN
+        if math.isinf(value):
+            return INF if value > 0 else NEG_INF
+    return None
+
+
+def _thousands(text, sep):
+    if not sep:
+        return text
+    sign = "-" if text.startswith("-") else ""
+    whole, dot, frac = text.lstrip("-").partition(".")
+    groups = []
+    while len(whole) > 3:
+        groups.insert(0, whole[-3:])
+        whole = whole[:-3]
+    groups.insert(0, whole)
+    return sign + sep.join(groups) + dot + frac
+
+
+def format_number(value, options):
+    """A number as the Data Explorer shows it (format_options: large_num_digits decimals
+    for |x| >= 1, small_num_digits for smaller ones, scientific beyond
+    max_integral_digits or below 10^-small_num_digits)."""
+    large = options.get("large_num_digits", 2)
+    small = options.get("small_num_digits", 4)
+    integral = options.get("max_integral_digits", 7)
+    sep = options.get("thousands_sep") or ""
+    if isinstance(value, (bool, np.bool_)):
+        return str(bool(value))
+    if isinstance(value, (int, np.integer)):
+        return _thousands(str(int(value)), sep)
+    value = float(value)
+    magnitude = abs(value)
+    if magnitude >= 10 ** integral:
+        return f"{value:.{large}e}"
+    if magnitude == 0 or magnitude >= 1:
+        return _thousands(f"{value:.{large}f}", sep)
+    if magnitude < 10 ** -small:
+        return f"{value:.{small}e}"
+    return f"{value:.{small}f}"
+
+
+def format_value(value, options):
+    """A cell as the protocol sends it: a special-value code, or a string."""
+    special = _special(value)
+    if special is not None:
+        return special
+    limit = options.get("max_value_length", 1000)
+    if isinstance(value, (bool, np.bool_, int, np.integer, float, np.floating)):
+        text = format_number(value, options)
+    elif isinstance(value, pd.Timestamp):
+        text = value.isoformat(sep=" ") if value.tz is not None or value.nanosecond else str(value)
+    else:
+        try:
+            text = str(value)
+        except Exception as err:  # a broken __str__ mustn't break the table
+            text = f"<{type(err).__name__}>"
+    return text if len(text) <= limit else text[:limit]
+
+
+# --- Selections --------------------------------------------------------------------
+
+
+def _positions(spec, count):
+    """Row positions from an ArraySelection (first_index/last_index, or indices)."""
+    if "indices" in spec and spec["indices"] is not None:
+        return [i for i in spec["indices"] if 0 <= i < count]
+    first = max(0, spec.get("first_index", 0))
+    last = min(count - 1, spec.get("last_index", count - 1))
+    return list(range(first, last + 1))
+
+
+# --- Row filters -------------------------------------------------------------------
+
+
+def _coerce(series, text):
+    """A filter's value (always a string) in the column's type."""
+    kind = display_type(series)
+    if kind in ("integer", "floating", "decimal"):
+        return float(text)
+    if kind in ("datetime", "date"):
+        stamp = pd.Timestamp(text)
+        tz = getattr(series.dtype, "tz", None)
+        if tz is not None and stamp.tz is None:
+            stamp = stamp.tz_localize(tz)
+        return stamp if kind == "datetime" else stamp.date()
+    if kind == "boolean":
+        return text.strip().lower() in ("true", "1", "yes")
+    return text
+
+
+def _compare(series, op, value):
+    values = series
+    if display_type(series) in ("string", "object"):
+        values = series.astype(str).where(series.notna())
+    if op == "=":
+        return values == value
+    if op == "!=":
+        return (values != value) & series.notna()
+    if op == "<":
+        return values < value
+    if op == "<=":
+        return values <= value
+    if op == ">":
+        return values > value
+    if op == ">=":
+        return values >= value
+    raise ValueError(f"unknown comparison {op!r}")
+
+
+def _as_text(series):
+    return series.astype(str).where(series.notna(), "")
+
+
+def row_filter_mask(frame, row_filter):
+    """Which rows a row filter keeps (a boolean array over frame's rows)."""
+    index = row_filter["column_schema"]["column_index"]
+    series = frame.iloc[:, index]
+    kind = row_filter["filter_type"]
+    params = row_filter.get("params") or {}
+    if kind == "is_null":
+        mask = series.isna()
+    elif kind == "not_null":
+        mask = series.notna()
+    elif kind == "is_empty":
+        mask = _as_text(series) == ""
+    elif kind == "not_empty":
+        mask = _as_text(series) != ""
+    elif kind in ("is_true", "is_false"):
+        mask = series.eq(kind == "is_true") & series.notna()
+    elif kind == "compare":
+        mask = _compare(series, params["op"], _coerce(series, params["value"]))
+    elif kind in ("between", "not_between"):
+        low = _coerce(series, params["left_value"])
+        high = _coerce(series, params["right_value"])
+        inside = _compare(series, ">=", low) & _compare(series, "<=", high)
+        mask = inside if kind == "between" else ~inside & series.notna()
+    elif kind == "search":
+        text = _as_text(series)
+        term = params.get("term", "")
+        if not params.get("case_sensitive", False):
+            text, term = text.str.lower(), term.lower()
+        how = params.get("search_type", "contains")
+        if how == "contains":
+            mask = text.str.contains(term, regex=False)
+        elif how == "not_contains":
+            mask = ~text.str.contains(term, regex=False)
+        elif how == "starts_with":
+            mask = text.str.startswith(term)
+        elif how == "ends_with":
+            mask = text.str.endswith(term)
+        elif how == "regex_match":
+            flags = 0 if params.get("case_sensitive", False) else re.IGNORECASE
+            mask = _as_text(series).str.contains(params.get("term", ""), regex=True, flags=flags)
+        else:
+            raise ValueError(f"unknown search type {how!r}")
+        mask = mask & series.notna()
+    elif kind == "set_membership":
+        values = set(params.get("values") or [])
+        member = _as_text(series).isin(values) & series.notna()
+        mask = member if params.get("inclusive", True) else ~member
+    else:
+        raise ValueError(f"unknown filter type {kind!r}")
+    return np.asarray(mask.fillna(False), dtype=bool)
+
+
+# --- Column profiles ---------------------------------------------------------------
+
+
+def _histogram(values, params, options):
+    numbers = pd.to_numeric(values, errors="coerce").dropna()
+    numbers = numbers[np.isfinite(numbers)]
+    if numbers.empty:
+        return {"bin_edges": [], "bin_counts": [], "quantiles": []}
+    data = numbers.to_numpy(dtype=float)
+    most = max(1, int(params.get("num_bins") or 20))
+    method = params.get("method", "fixed")
+    if method == "fixed" or data.min() == data.max():
+        bins = most
+    else:
+        estimator = {"sturges": "sturges", "freedman_diaconis": "fd", "scott": "scott"}.get(method, "sturges")
+        bins = min(most, len(np.histogram_bin_edges(data, bins=estimator)) - 1) or 1
+    counts, edges = np.histogram(data, bins=bins)
+    quantiles = [
+        {"q": q, "value": format_number(float(np.quantile(data, q)), options), "exact": True}
+        for q in params.get("quantiles") or []
+    ]
+    return {
+        "bin_edges": [format_number(float(e), options) for e in edges],
+        "bin_counts": [int(c) for c in counts],
+        "quantiles": quantiles,
+    }
+
+
+def _frequency_table(values, params, options):
+    present = values.dropna()
+    limit = max(1, int(params.get("limit") or 10))
+    counts = present.astype(str).value_counts(sort=True)
+    top = counts.head(limit)
+    other = int(counts.iloc[limit:].sum()) if len(counts) > limit else None
+    return {
+        "values": [format_value(v, options) for v in top.index],
+        "counts": [int(c) for c in top.to_numpy()],
+        "other_count": other,
+    }
+
+
+def _summary_stats(values, kind, options):
+    stats = {
+        "type_display": kind,
+        "number_stats": None,
+        "string_stats": None,
+        "boolean_stats": None,
+        "date_stats": None,
+        "datetime_stats": None,
+        "other_stats": None,
+    }
+    present = values.dropna()
+    if kind in ("integer", "floating", "decimal"):
+        numbers = pd.to_numeric(present, errors="coerce").dropna()
+        if numbers.empty:
+            stats["number_stats"] = {}
+        else:
+            numbers = numbers.astype(float)
+            finite = numbers[np.isfinite(numbers)]
+            spread = finite.std() if len(finite) > 1 else float("nan")
+            stats["number_stats"] = {
+                "min_value": format_value(numbers.min(), options),
+                "max_value": format_value(numbers.max(), options),
+                "mean": format_value(finite.mean() if len(finite) else float("nan"), options),
+                "median": format_value(finite.median() if len(finite) else float("nan"), options),
+                "stdev": format_value(spread, options),
+            }
+    elif kind == "string":
+        text = present.astype(str)
+        stats["string_stats"] = {"num_empty": int((text == "").sum()), "num_unique": int(text.nunique())}
+    elif kind == "boolean":
+        stats["boolean_stats"] = {"true_count": int((present == True).sum()), "false_count": int((present == False).sum())}  # noqa: E712
+    elif kind in ("date", "datetime"):
+        stamps = pd.to_datetime(present, errors="coerce").dropna()
+        if stamps.empty:
+            dates = {"num_unique": 0}
+        else:
+            show = (lambda t: str(t.date())) if kind == "date" else (lambda t: format_value(t, options))
+            dates = {
+                "num_unique": int(stamps.nunique()),
+                "min_date": show(stamps.min()),
+                "mean_date": show(stamps.mean()),
+                "median_date": show(stamps.median()),
+                "max_date": show(stamps.max()),
+            }
+        if kind == "date":
+            stats["date_stats"] = dates
+        else:
+            tz = getattr(values.dtype, "tz", None)
+            dates["timezone"] = str(tz) if tz is not None else None
+            stats["datetime_stats"] = dates
+    else:
+        try:
+            unique = int(present.astype(str).nunique())
+        except Exception:
+            unique = None
+        stats["other_stats"] = {"num_unique": unique}
+    return stats
+
+
+def column_profile(values, kind, specs, options):
+    """One column's requested profiles, as in Ark's return_column_profiles."""
+    out = {
+        "null_count": None,
+        "summary_stats": None,
+        "small_histogram": None,
+        "large_histogram": None,
+        "small_frequency_table": None,
+        "large_frequency_table": None,
+    }
+    for spec in specs:
+        what = spec.get("profile_type")
+        params = spec.get("params") or {}
+        if what == "null_count":
+            out["null_count"] = int(values.isna().sum())
+        elif what == "summary_stats":
+            out["summary_stats"] = _summary_stats(values, kind, options)
+        elif what in ("small_histogram", "large_histogram"):
+            out[what] = _histogram(values, params, options)
+        elif what in ("small_frequency_table", "large_frequency_table"):
+            out[what] = _frequency_table(values, params, options)
+    return out
+
+
+# --- One table ---------------------------------------------------------------------
+
+
+class Table:
+    """The state of one open Data Explorer: the data, its sort keys and row filters, and
+    the resulting row order (positions into the data), computed when needed."""
+
+    def __init__(self, obj, name):
+        load()
+        self.obj = obj
+        self.frame = as_frame(obj)
+        self.name = name
+        self.sort_keys = []
+        self.row_filters = []
+        self._rows = None
+
+    def replace(self, obj):
+        """New data under the same name; returns the event to send ("schema_update" if
+        its columns changed, which drops sorting and filters, else "data_update")."""
+        frame = as_frame(obj)
+        same = list(map(str, frame.columns)) == list(map(str, self.frame.columns)) and list(frame.dtypes) == list(self.frame.dtypes)
+        self.obj, self.frame, self._rows = obj, frame, None
+        if same:
+            return "data_update"
+        self.sort_keys, self.row_filters = [], []
+        return "schema_update"
+
+    @property
+    def rows(self):
+        if self._rows is None:
+            self._rows = self._compute_rows()
+        return self._rows
+
+    def _compute_rows(self):
+        positions = np.arange(len(self.frame))
+        mask = None
+        for row_filter in self.row_filters:
+            if row_filter.get("is_valid") is False:
+                continue
+            keep = row_filter_mask(self.frame, row_filter)
+            if mask is None:
+                mask = keep
+            elif row_filter.get("condition") == "or":
+                mask = mask | keep
+            else:
+                mask = mask & keep
+        if mask is not None:
+            positions = positions[mask]
+        if self.sort_keys and len(positions):
+            keys = pd.DataFrame({
+                i: self.frame.iloc[positions, key["column_index"]].reset_index(drop=True)
+                for i, key in enumerate(self.sort_keys)
+            })
+            ascending = [bool(key["ascending"]) for key in self.sort_keys]
+            try:
+                order = keys.sort_values(list(keys.columns), ascending=ascending, kind="mergesort", na_position="last").index
+            except TypeError:  # mixed types in an object column: sort by their text
+                order = keys.astype(str).sort_values(list(keys.columns), ascending=ascending, kind="mergesort").index
+            positions = positions[np.asarray(order)]
+        return positions
+
+    def state(self):
+        rows, columns = self.frame.shape
+        index = self.frame.index
+        return {
+            "display_name": self.name,
+            "table_shape": {"num_rows": int(len(self.rows)), "num_columns": int(columns)},
+            "table_unfiltered_shape": {"num_rows": int(rows), "num_columns": int(columns)},
+            "has_row_labels": not (isinstance(index, pd.RangeIndex) and index.start == 0 and index.step == 1),
+            "column_filters": [],
+            "row_filters": self.row_filters,
+            "sort_keys": self.sort_keys,
+            "supported_features": {
+                "search_schema": {
+                    "support_status": "supported",
+                    "supported_types": [
+                        {"column_filter_type": "text_search", "support_status": "supported"},
+                        {"column_filter_type": "match_data_types", "support_status": "supported"},
+                    ],
+                },
+                "set_column_filters": {"support_status": "unsupported", "supported_types": []},
+                "set_row_filters": {
+                    "support_status": "supported",
+                    "supports_conditions": "supported",
+                    "supported_types": [{"row_filter_type": t, "support_status": "supported"} for t in ROW_FILTER_TYPES],
+                },
+                "get_column_profiles": {
+                    "support_status": "supported",
+                    "supported_types": [{"profile_type": t, "support_status": "supported"} for t in PROFILE_TYPES],
+                },
+                "set_sort_columns": {"support_status": "supported"},
+                "export_data_selection": {"support_status": "supported", "supported_formats": ["csv", "tsv", "html"]},
+                "convert_to_code": {"support_status": "unsupported", "code_syntaxes": []},
+            },
+            "connected": True,
+            "error_message": None,
+        }
+
+    def schema(self, column_indices):
+        count = self.frame.shape[1]
+        return {"columns": [column_schema(self.frame, i) for i in column_indices if 0 <= i < count]}
+
+    def values(self, columns, options):
+        rows = self.rows
+        out = []
+        for selection in columns:
+            index = selection["column_index"]
+            picked = rows[_positions(selection["spec"], len(rows))]
+            column = self.frame.iloc[picked, index]
+            out.append([format_value(v, options) for v in column.tolist()])
+        return {"columns": out}
+
+    def row_labels(self, selection, options):
+        rows = self.rows
+        picked = rows[_positions(selection, len(rows))]
+        labels = self.frame.index[picked]
+        return {"row_labels": [[format_value(v, options) if not isinstance(v, str) else v for v in labels.tolist()]]}
+
+    def set_sort(self, sort_keys):
+        self.sort_keys = list(sort_keys)
+        self._rows = None
+
+    def set_row_filters(self, filters):
+        checked = []
+        had_errors = False
+        for row_filter in filters:
+            row_filter = dict(row_filter)
+            try:
+                row_filter_mask(self.frame.head(1), row_filter)
+                row_filter["is_valid"] = True
+                row_filter["error_message"] = None
+            except Exception as err:
+                row_filter["is_valid"] = False
+                row_filter["error_message"] = f"{type(err).__name__}: {err}"
+                had_errors = True
+            checked.append(row_filter)
+        self.row_filters = checked
+        self._rows = None
+        try:
+            selected = len(self.rows)
+        except Exception as err:  # valid on one row, but not on all of them
+            for row_filter in self.row_filters:
+                row_filter["is_valid"], row_filter["error_message"] = False, f"{type(err).__name__}: {err}"
+            self._rows = None
+            selected, had_errors = len(self.rows), True
+        return {"selected_num_rows": int(selected), "had_errors": had_errors}
+
+    def search_schema(self, filters, sort_order):
+        matches = []
+        for index in range(self.frame.shape[1]):
+            name = str(self.frame.columns[index])
+            kind = display_type(self.frame.iloc[:, index])
+            keep = True
+            for column_filter in filters:
+                params = column_filter.get("params") or {}
+                if column_filter.get("filter_type") == "text_search":
+                    term = params.get("term", "")
+                    text = name if params.get("case_sensitive") else name.lower()
+                    term = term if params.get("case_sensitive") else term.lower()
+                    how = params.get("search_type", "contains")
+                    keep = {
+                        "contains": term in text,
+                        "not_contains": term not in text,
+                        "starts_with": text.startswith(term),
+                        "ends_with": text.endswith(term),
+                        "regex_match": re.search(params.get("term", ""), name, 0 if params.get("case_sensitive") else re.IGNORECASE) is not None,
+                    }.get(how, True)
+                elif column_filter.get("filter_type") == "match_data_types":
+                    keep = kind in (params.get("display_types") or [])
+                if not keep:
+                    break
+            if keep:
+                matches.append(index)
+        if sort_order in ("ascending_name", "descending_name"):
+            matches.sort(key=lambda i: str(self.frame.columns[i]).lower(), reverse=sort_order == "descending_name")
+        elif sort_order in ("ascending_type", "descending_type"):
+            matches.sort(key=lambda i: display_type(self.frame.iloc[:, i]), reverse=sort_order == "descending_type")
+        return {"matches": matches}
+
+    def profiles(self, requests, options):
+        rows = self.rows
+        out = []
+        for request in requests:
+            index = request["column_index"]
+            values = self.frame.iloc[rows, index]
+            kind = display_type(self.frame.iloc[:, index])
+            out.append(column_profile(values, kind, request.get("profiles") or [], options))
+        return out
+
+    def export(self, selection, fmt):
+        rows = self.rows
+        kind = selection.get("kind")
+        sel = selection.get("selection") or {}
+        frame = self.frame.iloc[rows]
+        if kind == "single_cell":
+            frame = frame.iloc[[sel["row_index"]], [sel["column_index"]]]
+        elif kind == "cell_range":
+            frame = frame.iloc[
+                sel["first_row_index"]: sel["last_row_index"] + 1,
+                sel["first_column_index"]: sel["last_column_index"] + 1,
+            ]
+        elif kind == "row_range":
+            frame = frame.iloc[sel["first_index"]: sel["last_index"] + 1]
+        elif kind == "column_range":
+            frame = frame.iloc[:, sel["first_index"]: sel["last_index"] + 1]
+        elif kind == "row_indices":
+            frame = frame.iloc[sel["indices"]]
+        elif kind == "column_indices":
+            frame = frame.iloc[:, sel["indices"]]
+        has_labels = self.state()["has_row_labels"]
+        if fmt == "html":
+            data = frame.to_html(index=has_labels)
+        else:
+            data = frame.to_csv(sep="\t" if fmt == "tsv" else ",", index=has_labels)
+        return {"data": data, "format": fmt}
+
+
+# --- The comms ---------------------------------------------------------------------
+
+
+class UnknownMethod(Exception):
+    pass
+
+
+def reply_method(method):
+    """A reply's method, as Ark names it (get_state: GetStateReply): the frontend drops
+    a message without one."""
+    return "".join(word.capitalize() for word in str(method).split("_")) + "Reply"
+
+
+def _reply(request_id, method, **body):
+    return {"jsonrpc": "2.0", "id": request_id, "method": reply_method(method), **body}
+
+
+
+class DataExplorer:
+    """Opens Data Explorers from the kernel and answers their requests."""
+
+    def __init__(self, shell, comm_factory=None):
+        self.shell = shell
+        self.open_tables = {}  # comm id -> (comm, Table, path)
+        self._comm_factory = comm_factory
+
+    def capability(self, comm, _msg):
+        """The frontend opens a comm on this target to say it has a Data Explorer; there
+        is nothing to answer on it."""
+
+    def _new_comm(self, title):
+        if self._comm_factory is not None:
+            return self._comm_factory(title)
+        from ipykernel.comm import Comm
+
+        return Comm(target_name=TARGET, data={"title": title})
+
+    def view(self, obj, title, path=None):
+        """Opens obj (a DataFrame or Series) in a new Data Explorer; path ([name, ...]
+        into the namespace) is where to find it again after each cell."""
+        if not viewable(obj):
+            raise TypeError(f"{type(obj).__name__} can't be shown in the Data Explorer (only pandas DataFrames and Series)")
+        comm = self._new_comm(title)
+        table = Table(obj, title)
+        self.open_tables[comm.comm_id] = (comm, table, path)
+        comm.on_msg(lambda msg: self.on_msg(comm, table, msg))
+        comm.on_close(lambda _msg: self.open_tables.pop(comm.comm_id, None))
+        return comm
+
+    def handle(self, table, method, params):
+        """The result of one request (raises on a bad one)."""
+        options = params.get("format_options") or {}
+        if method == "get_state":
+            return table.state()
+        if method == "get_schema":
+            return table.schema(params.get("column_indices") or [])
+        if method == "get_data_values":
+            return table.values(params.get("columns") or [], options)
+        if method == "get_row_labels":
+            return table.row_labels(params.get("selection") or {}, options)
+        if method == "set_sort_columns":
+            table.set_sort(params.get("sort_keys") or [])
+            return None
+        if method == "set_row_filters":
+            return table.set_row_filters(params.get("filters") or [])
+        if method == "set_column_filters":
+            return None
+        if method == "search_schema":
+            return table.search_schema(params.get("filters") or [], params.get("sort_order", "original"))
+        if method == "export_data_selection":
+            return table.export(params.get("selection") or {}, params.get("format", "csv"))
+        raise UnknownMethod(method)
+
+    def on_msg(self, comm, table, msg):
+        data = msg.get("content", {}).get("data", {}) or {}
+        request_id = data.get("id")
+        method = data.get("method")
+        params = data.get("params") or {}
+        try:
+            if method == "get_column_profiles":
+                # Answered first, then the profiles follow as an event (as Ark does).
+                comm.send(_reply(request_id, method, result=None))
+                event = {"callback_id": params.get("callback_id"), "profiles": [], "error_message": None}
+                try:
+                    event["profiles"] = table.profiles(params.get("profiles") or [], params.get("format_options") or {})
+                except Exception as err:
+                    event["error_message"] = f"{type(err).__name__}: {err}"
+                comm.send({"jsonrpc": "2.0", "method": "return_column_profiles", "params": event})
+                return
+            result = self.handle(table, method, params)
+        except UnknownMethod:
+            comm.send(_reply(request_id, method, error={"code": -32601, "message": f"Unknown method {method}"}))
+            return
+        except Exception as err:
+            comm.send(_reply(request_id, method, error={"code": -32603, "message": f"{type(err).__name__}: {err}"}))
+            return
+        comm.send(_reply(request_id, method, result=result))
+
+    def post_run(self, resolve):
+        """After each cell: each open table follows its variable (resolve(path) finds it
+        again). Changed data refreshes the view; a variable that is gone, or no longer a
+        table, closes its Data Explorer."""
+        for comm_id, (comm, table, path) in list(self.open_tables.items()):
+            if path is None:
+                continue
+            try:
+                obj = resolve(path)
+            except Exception:
+                obj = None
+            try:
+                if not viewable(obj):
+                    self.open_tables.pop(comm_id, None)
+                    comm.close()
+                    continue
+                event = table.replace(obj)
+                comm.send({"jsonrpc": "2.0", "method": event, "params": {}})
+            except Exception:
+                pass
+

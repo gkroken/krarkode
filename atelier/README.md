@@ -74,4 +74,11 @@ pull requests. The rest is Atelier's own.
   scripts from the web (folium) stays as text: the Viewer allows only inline and local
   scripts (and eval, which Vega needs). `krarkode.runPythonSelection` takes an optional
   code string, as `krarkode.runSelection` does (Atelier sends Quarto's Python cells
-  through it).
+  through it). A pandas DataFrame or Series opens in the **Data Explorer** (the table
+  button in Variables, or `%view df` in the Console), the same one R's `View()` uses:
+  scrolling, sorting, row filters, column search, summary statistics, histograms,
+  frequency tables, export. `resources/python/krarkode_data.py` answers Ark's
+  `positron.dataExplorer` comm for pandas (replies shaped like Ark's, captured from it),
+  follows the variable after each cell (edits in place, new columns), and closes when
+  the variable goes. It imports pandas only once a table is opened. Not yet: polars,
+  and "Code" (convert to code) for Python.

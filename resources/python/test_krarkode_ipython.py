@@ -170,3 +170,40 @@ class Routing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DataExplorerWiring(unittest.TestCase):
+    """Variables offers the Data Explorer for tables and opens it on "view"."""
+
+    class Explorer:
+        def __init__(self):
+            self.opened = []
+
+        def view(self, obj, title, path):
+            self.opened.append((obj, title, path))
+
+    class Comm:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, data):
+            self.sent.append(data)
+
+    def test_view_from_variables(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("needs pandas")
+        frame = pd.DataFrame({"a": [1]})
+        explorer = self.Explorer()
+        variables = k.Variables(Shell({"df": frame, "d": {"inner": frame}, "n": 1}), explorer)
+        listed = {v["display_name"]: v for v in variables.snapshot(fresh=True).values()}
+        self.assertTrue(listed["df"]["has_viewer"])
+        self.assertFalse(listed["n"]["has_viewer"])
+        comm = self.Comm()
+        variables.on_msg(comm, {"content": {"data": {"id": "1", "method": "view", "params": {"path": ["df"]}}}})
+        self.assertEqual(comm.sent[-1], {"jsonrpc": "2.0", "id": "1", "result": None})
+        self.assertEqual(explorer.opened[-1][1:], ("df", ["df"]))
+        self.assertEqual(k.view_title(["d", "inner"]), "d[inner]")
+        variables.on_msg(comm, {"content": {"data": {"id": "2", "method": "view", "params": {"path": ["gone"]}}}})
+        self.assertIn("error", comm.sent[-1])

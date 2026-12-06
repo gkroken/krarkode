@@ -10,7 +10,8 @@ ARG NODE_SHA256=00bbd05e306ea68b6e13e17360d0e2f680b493ef95f2fea1c4296ff7437530bc
 ARG PNPM_VERSION=11.24.0
 ARG PIXI_VERSION=0.59.0
 ARG PIXI_SHA256=5155e776a75d9e9a79e672eca119154572a8641614afcf70b634b71ad9e5f4f2
-RUN apt-get update && apt-get install -y --no-install-recommends musl-tools unzip xz-utils \
+# python3-pandas: the Data Explorer's tests (resources/python) need pandas.
+RUN apt-get update && apt-get install -y --no-install-recommends musl-tools unzip xz-utils python3-pandas \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
  && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \

@@ -1,6 +1,6 @@
 # Python in the Console (plan)
 
-Status: P1–P5 done (2026-12-05), with Altair/Bokeh/interactive HTML and Quarto's Python cells (2026-12-06, 0.5.2). Open: HTML that loads scripts from the web (folium).
+Status: P1–P6 done (P6, the Data Explorer for pandas: 2026-12-06). Open: polars in the Data Explorer, "Code" for Python, HTML that loads scripts from the web (folium).
 
 Goal: Python in VS Code works the way R now does, as in Positron. A Python session
 runs in the Console next to R sessions; Variables and Plots in the R Session side bar
@@ -35,7 +35,14 @@ P5. Atelier: browser checks for a Python session (Console, variables, a plot), d
     Quarto's Python cells: Quarto asks for the Jupyter extension, which the image
     doesn't have. A stand-in like the R one is riskier (the Python extension calls the
     Jupyter extension's API), so it is tried and kept only if the Python extension
-    still works; otherwise documented as not done.
+    still works; otherwise documented as not done. (Done another way: Atelier's
+    image edits Quarto to use krarkode when the Jupyter extension isn't installed.)
+P6. The Data Explorer for pandas: krarkode_data.py answers the positron.dataExplorer
+    comm (state, schema, values, row labels, sort, row filters with and/or, column
+    search, profiles, export) for DataFrames and Series, opened from Variables' "view"
+    or %view, following the variable after each cell. Replies have the shapes Ark
+    returns (captured from Ark), including each reply's method name, which the
+    frontend needs. Tested with pandas 1.5 (the gate) and 2.3 (live).
 
 Known limits: Variables notices a change by a value's preview, type and length, so a
 change past the preview (big[100] in a list) shows on the next refresh, not after the

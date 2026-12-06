@@ -12,8 +12,12 @@
 # notebook hook, BokehJS inlined), Altair charts (Vega-Lite, bundled by vl-convert) and
 # other display output with inline scripts. matplotlib needs nothing: its inline
 # backend's PNGs go to Plots like any kernel's images.
+#
+# The Data Explorer (krarkode_data): a pandas DataFrame or Series opens in it from
+# Variables (its "view" request) or with %view, as R's View() does.
 
 import itertools
+import keyword
 import os
 import re
 import reprlib
@@ -179,6 +183,20 @@ def _size(obj):
         return 0
 
 
+def _viewable(obj):
+    try:
+        import krarkode_data
+
+        return krarkode_data.viewable(obj)
+    except Exception:
+        return False
+
+
+def view_title(path):
+    """What a Data Explorer opened from Variables is called: df, or d[a] inside one."""
+    return path[0] + "".join(f"[{key}]" for key in path[1:])
+
+
 def variable(key, name, obj):
     try:
         value, display_type, kind, length, has_children = describe(obj)
@@ -197,7 +215,7 @@ def variable(key, name, obj):
         "kind": kind,
         "length": length,
         "has_children": bool(has_children),
-        "has_viewer": False,
+        "has_viewer": _viewable(obj),
         "is_truncated": truncated,
         "updated_time": _now_ms(),
     }
@@ -253,8 +271,9 @@ def _keep(description):
 
 
 class Variables:
-    def __init__(self, shell):
+    def __init__(self, shell, explorer=None):
         self.shell = shell
+        self.explorer = explorer
         self.comms = []
         self.version = 0
         self.seen = {}
@@ -312,6 +331,13 @@ class Variables:
                 obj = resolve(self.shell.user_ns, path)
                 kids, total = children(obj)
                 result = {"children": [variable(k, n, v) for k, n, v in kids], "length": total}
+            elif method == "view":
+                path = [str(p) for p in params.get("path", [])]
+                obj = resolve(self.shell.user_ns, path)
+                if self.explorer is None:
+                    raise RuntimeError("the Data Explorer didn't load in this session")
+                self.explorer.view(obj, view_title(path), path)
+                result = None
             elif method == "clear":
                 for name in list(self.names()):
                     del self.shell.user_ns[name]
@@ -630,8 +656,32 @@ def use_viewer_for_bokeh(ui):
     io._krarkode = True
 
 
+def view_magic(shell, explorer, line):
+    """%view df: opens df (any expression giving a DataFrame or Series) in the Data
+    Explorer. A plain variable name is followed: it updates after each cell."""
+    expression = line.strip()
+    if not expression:
+        print("Usage: %view <DataFrame or Series>", file=sys.stderr)
+        return
+    obj = shell.ev(expression)
+    follows = expression.isidentifier() and not keyword.iskeyword(expression) and expression in shell.user_ns
+    explorer.view(obj, expression, [expression] if follows else None)
+
+
 def load_ipython_extension(shell):
-    variables = Variables(shell)
+    explorer = None
+    try:
+        import krarkode_data
+
+        explorer = krarkode_data.DataExplorer(shell)
+        shell.kernel.comm_manager.register_target(krarkode_data.TARGET, explorer.capability)
+        shell.register_magic_function(lambda line: view_magic(shell, explorer, line), "line", "view")
+        shell.events.register(
+            "post_run_cell", lambda *_a: explorer.post_run(lambda path: resolve(shell.user_ns, path))
+        )
+    except Exception as err:
+        print("krarkode: no Data Explorer for this session:", err, file=sys.stderr)
+    variables = Variables(shell, explorer)
     ui = Ui()
     shell.kernel.comm_manager.register_target(VARIABLES_TARGET, variables.open)
     shell.kernel.comm_manager.register_target(UI_TARGET, ui.open)
@@ -646,3 +696,4 @@ def load_ipython_extension(shell):
     shell.events.register("post_run_cell", variables.post_run)
     shell._krarkode_variables = variables
     shell._krarkode_ui = ui
+    shell._krarkode_explorer = explorer
