@@ -64,7 +64,11 @@ pull requests. The rest is Atelier's own.
   them as Jupyter does (execution counts, mime bundles). `input()`/`readline()` ask in
   an input box; Interrupt, a Restart button in the notebook toolbar, and a kernel that
   dies (reported in the cell, the next run starts a new one). After an error the rest of
-  a Run All is not run. Ctrl+Enter runs the cell (VS Code's default would insert a
+  a Run All is not run, nor after an Interrupt (Ark sends no error when interrupted: it
+abandons the statement and runs the rest of the cell, as in the Console, so the cell is
+marked failed with "Interrupted."). An R notebook has no UI comm, so rstudioapi's
+`askForPassword()` fails there at once ("UI comm is not connected"); `readline()` works.
+Ctrl+Enter runs the cell (VS Code's default would insert a
   cell), and R's Ctrl+Enter to the Console no longer applies inside a notebook.
 - **Python sessions in the Console** (`src/python`, the sidecar's `repl --language
   python`), next to R sessions: "+" asks R or Python, or "Krarkode: Create Python

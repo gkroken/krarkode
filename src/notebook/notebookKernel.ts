@@ -74,6 +74,8 @@ export class NotebookKernel {
     private running: ((event: ReplEvent) => void) | undefined;
     private queue: Promise<unknown> = Promise.resolve();
     private dead = false;
+    /** The user interrupted the running cell (Interrupt, a cancelled cell or input box). */
+    private interrupted = false;
     private readonly onDeathListeners: Array<(message: string) => void> = [];
     /** The kernel's version line ("Python 3.12.3", "R version 4.5.1 ..."), once ready. */
     version: string | undefined;
@@ -165,6 +167,7 @@ export class NotebookKernel {
             return Promise.reject(new Error('The kernel is not running.'));
         }
         const client = this.client;
+        this.interrupted = false;
         return new Promise<boolean>((resolve, reject) => {
             let failed = false;
             this.running = (event) => {
@@ -181,7 +184,7 @@ export class NotebookKernel {
                     case 'input_request':
                         void sink.input(event.prompt, event.password).then((value) => {
                             if (value === undefined) {
-                                client.interrupt();
+                                this.interrupt();
                             } else {
                                 client.inputReply(value);
                             }
@@ -189,7 +192,14 @@ export class NotebookKernel {
                         break;
                     case 'done':
                         this.running = undefined;
-                        resolve(!failed);
+                        // An interrupt fails the cell, so a Run All stops there, whatever
+                        // the kernel sent: Python raises KeyboardInterrupt (an error), but
+                        // Ark only abandons the statement, writes "\n" to stderr and runs
+                        // the rest of the cell (krarkode-6d1439d-F1).
+                        if (this.interrupted && !failed) {
+                            sink.output({ output_type: 'stream', name: 'stderr', text: 'Interrupted.\n' });
+                        }
+                        resolve(!failed && !this.interrupted);
                         break;
                     case 'exit':
                     case 'disconnected':
@@ -205,6 +215,9 @@ export class NotebookKernel {
     }
 
     interrupt(): void {
+        if (this.running) {
+            this.interrupted = true;
+        }
         this.client?.interrupt();
     }
 
