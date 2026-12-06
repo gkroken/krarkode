@@ -370,9 +370,13 @@ pub(crate) async fn run_kernel_loop(
                         );
 
                         match message.content {
-                            JupyterMessageContent::ExecuteReply(_) => {
-                                // Execute result comes via iopub; this is just the status
+                            JupyterMessageContent::ExecuteReply(ref reply) => {
+                                // Output comes via iopub; the reply carries only pager text
+                                // (IPython's `len?`), shown like output.
                                 debug!("Console kernel_loop: execute_reply received");
+                                if let Some(text) = super::output::page_text(reply) {
+                                    let _ = ui_event_tx.send(ConsoleUiEvent::Output(text));
+                                }
                             }
                             _ => {
                                 debug!(

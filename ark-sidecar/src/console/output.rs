@@ -95,6 +95,20 @@ pub(crate) fn format_iopub_content(content: &JupyterMessageContent) -> Option<St
     }
 }
 
+/// What an execute_reply asks to show in a pager (IPython's `len?`, `obj??`, `%magic?`):
+/// its text, for the console to print. Without this the help text was dropped.
+pub(crate) fn page_text(reply: &runtimelib::ExecuteReply) -> Option<String> {
+    let pages: Vec<String> = reply
+        .payload
+        .iter()
+        .filter_map(|payload| match payload {
+            runtimelib::Payload::Page { data, .. } => extract_text_plain(&data.content),
+            _ => None,
+        })
+        .collect();
+    (!pages.is_empty()).then(|| pages.concat())
+}
+
 /// Extract text/plain from media content.
 fn extract_text_plain(content: &[MediaType]) -> Option<String> {
     for media in content {
@@ -192,6 +206,20 @@ mod tests {
             comm_id: runtimelib::CommId("ui".to_string()),
             data: data.as_object().cloned().unwrap_or_default(),
         })
+    }
+
+    #[test]
+    fn page_text_reads_the_pager_payload() {
+        let mut reply = runtimelib::ExecuteReply::default();
+        assert_eq!(page_text(&reply), None);
+        reply.payload = vec![
+            runtimelib::Payload::Page {
+                data: vec![MediaType::Plain("Signature: len(obj, /)".to_string())].into(),
+                start: 0,
+            },
+            runtimelib::Payload::SetNextInput { text: "x".to_string(), replace: false },
+        ];
+        assert_eq!(page_text(&reply), Some("Signature: len(obj, /)\n".to_string()));
     }
 
     #[test]
