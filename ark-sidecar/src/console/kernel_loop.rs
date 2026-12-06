@@ -98,6 +98,9 @@ pub(crate) async fn run_kernel_loop(
 
     // Track the current execute_request msg_id to correlate iopub output
     let mut current_exec_msg_id: Option<String> = None;
+    // An execution is done once the kernel is idle and its execute_reply (which can
+    // carry pager text) has come; the two arrive on different sockets, in either order.
+    let mut completion = ExecCompletion::default();
     // Whether to exit after the current execution completes (for q()/quit())
     let mut exit_after_exec = false;
     // Deadline for exit timeout — when q() kills Ark, ZMQ SUB sockets hang
@@ -118,6 +121,7 @@ pub(crate) async fn run_kernel_loop(
                         let execute_request = console_execute_request(code);
                         let message = JupyterMessage::new(execute_request, None);
                         let msg_id = message.header.msg_id.clone();
+                        completion.started(&msg_id);
                         current_exec_msg_id = Some(msg_id);
                         if let Err(err) = shell.send(message).await {
                             error!(error = ?err, "Console kernel_loop: failed to send execute_request");
@@ -141,6 +145,7 @@ pub(crate) async fn run_kernel_loop(
                         let execute_request = console_execute_request(code);
                         let message = JupyterMessage::new(execute_request, None);
                         let msg_id = message.header.msg_id.clone();
+                        completion.started(&msg_id);
                         current_exec_msg_id = Some(msg_id);
                         if let Err(err) = shell.send(message).await {
                             error!(error = ?err, "Console kernel_loop: failed to send execute_request");
@@ -317,6 +322,10 @@ pub(crate) async fn run_kernel_loop(
                                 }
                                 pending_rpc = None;
                                 cancel_rpc_call(&ui_rpc, &mut pending_rpc_call);
+                                if !completion.idle() {
+                                    debug!("Console kernel_loop: idle, waiting for execute_reply");
+                                    continue;
+                                }
                                 let _ = ui_event_tx.send(ConsoleUiEvent::ExecutionDone);
                                 if exit_after_exec {
                                     debug!("Console kernel_loop: exit_after_exec set, breaking");
@@ -369,13 +378,26 @@ pub(crate) async fn run_kernel_loop(
                             "Console kernel_loop: shell reply"
                         );
 
+                        let parent = message.parent_header.as_ref().map(|h| h.msg_id.clone());
                         match message.content {
                             JupyterMessageContent::ExecuteReply(ref reply) => {
                                 // Output comes via iopub; the reply carries only pager text
-                                // (IPython's `len?`), shown like output.
+                                // (IPython's `len?`), shown like output, before `done`
+                                // (krarkode-6d7c2e2-F1).
                                 debug!("Console kernel_loop: execute_reply received");
+                                let Some(finish) = completion.replied(parent.as_deref()) else {
+                                    debug!("Console kernel_loop: execute_reply for another request");
+                                    continue;
+                                };
                                 if let Some(text) = super::output::page_text(reply) {
                                     let _ = ui_event_tx.send(ConsoleUiEvent::Output(text));
+                                }
+                                if finish {
+                                    let _ = ui_event_tx.send(ConsoleUiEvent::ExecutionDone);
+                                    if exit_after_exec {
+                                        debug!("Console kernel_loop: exit_after_exec set, breaking");
+                                        break;
+                                    }
                                 }
                             }
                             _ => {
@@ -471,9 +493,60 @@ fn is_transport_disconnect_error(err_text: &str) -> bool {
     .any(|needle| err_text.contains(needle))
 }
 
+/// When an execution is done: the kernel has gone idle and its execute_reply has come.
+/// Jupyter sends them on different sockets (iopub, shell), in no fixed order; the reply
+/// can carry pager text (IPython's `len?`) that must show before `done`.
+#[derive(Debug, Default)]
+struct ExecCompletion {
+    /// The request whose execute_reply hasn't come yet.
+    awaiting_reply: Option<String>,
+    /// The kernel went idle before that reply: `done` waits for it.
+    idle_seen: bool,
+}
+
+impl ExecCompletion {
+    fn started(&mut self, msg_id: &str) {
+        self.awaiting_reply = Some(msg_id.to_string());
+        self.idle_seen = false;
+    }
+
+    /// The current execution went idle; true if it is done now (its reply came first).
+    fn idle(&mut self) -> bool {
+        if self.awaiting_reply.is_some() {
+            self.idle_seen = true;
+            false
+        } else {
+            true
+        }
+    }
+
+    /// An execute_reply for `parent`: None if it isn't the awaited one, else whether the
+    /// execution is done now (it had gone idle already).
+    fn replied(&mut self, parent: Option<&str>) -> Option<bool> {
+        if parent.is_none() || self.awaiting_reply.as_deref() != parent {
+            return None;
+        }
+        self.awaiting_reply = None;
+        Some(std::mem::take(&mut self.idle_seen))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn done_waits_for_both_idle_and_the_reply_in_either_order() {
+        let mut c = ExecCompletion::default();
+        c.started("a");
+        assert_eq!(c.replied(Some("a")), Some(false)); // reply first
+        assert!(c.idle()); // then idle: done
+        c.started("b");
+        assert!(!c.idle()); // idle first: wait
+        assert_eq!(c.replied(Some("old")), None); // another request's reply: ignored
+        assert_eq!(c.replied(Some("b")), Some(true)); // the reply: done now
+        assert_eq!(c.replied(Some("b")), None); // only once
+    }
 
     #[test]
     fn none_exec_id_does_not_match_none_parent() {
