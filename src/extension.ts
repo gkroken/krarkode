@@ -112,6 +112,7 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('krarkode.plot.save', () => plotManager?.savePlot()),
         vscode.commands.registerCommand('krarkode.plot.openInBrowser', () => plotManager?.openInBrowser()),
         vscode.commands.registerCommand('krarkode.plot.clear', () => plotManager?.clearHistory()),
+        vscode.commands.registerCommand('krarkode.viewer.openInEditor', () => htmlViewer?.openViewerInEditor()),
     );
 
     // Variables Service & Manager must be created before setActiveSessionHandler,

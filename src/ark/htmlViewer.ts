@@ -67,6 +67,8 @@ export class HtmlViewer implements vscode.Disposable {
     /** The side bar's Viewer view (krarkode.html.viewColumn = SideBar, the default). */
     private sideBar: SideBarSlot | undefined;
     private viewSurface: WebviewSurface | undefined;
+    /** The HTML file the side bar's Viewer shows last, for "Open in Editor". */
+    private lastInSideBar: { filePath: string; title: string; height: number } | undefined;
     /** What to show once VS Code has created the Viewer view. */
     private pending: ((surface: WebviewSurface) => Promise<void>) | undefined;
 
@@ -98,6 +100,7 @@ export class HtmlViewer implements vscode.Disposable {
     }
 
     private async showInSideBar(filePath: string, title: string, height: number): Promise<void> {
+        this.lastInSideBar = { filePath, title, height };
         await this.showInViewerSurface((surface) => this.loadHtmlIntoPanel(surface, filePath, title, height));
     }
 
@@ -140,6 +143,23 @@ export class HtmlViewer implements vscode.Disposable {
         const column = this.useSideBar() ? vscode.ViewColumn.Beside : this.getViewColumn();
         const panel = this.getOrCreatePanel('app', 'App', column);
         await load(panelSurface(panel));
+        panel.reveal(undefined, true);
+    }
+
+    /**
+     * The Viewer's "Open in Editor" button: what the side bar's Viewer shows, again in
+     * an editor tab beside the code, where it has room (the side bar's Viewer can't be
+     * resized by an extension, and sits below Variables and Plots). Like RStudio's
+     * "Show in new window".
+     */
+    public async openViewerInEditor(): Promise<void> {
+        const last = this.lastInSideBar;
+        if (!last || !fs.existsSync(last.filePath)) {
+            void vscode.window.showInformationMessage('The Viewer has nothing to open yet.');
+            return;
+        }
+        const panel = this.getOrCreatePanel('viewer', last.title || 'HTML Viewer', vscode.ViewColumn.Beside);
+        await this.loadHtmlIntoPanel(panelSurface(panel), last.filePath, last.title, last.height);
         panel.reveal(undefined, true);
     }
 

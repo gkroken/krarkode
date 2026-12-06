@@ -69,6 +69,15 @@
         }
       ]
     },
+    "menus": {
+      "view/title": [
+        {
+          "command": "krarkode.viewer.openInEditor",
+          "when": "view == krarkodeViewer",
+          "group": "navigation"
+        }
+      ]
+    },
     "views": {
       "krarkode-console": [
         {
@@ -554,6 +563,12 @@
         "command": "krarkode.plot.save",
         "title": "Save Current Plot",
         "category": "Krarkode"
+      },
+      {
+        "command": "krarkode.viewer.openInEditor",
+        "title": "Open Viewer in Editor",
+        "category": "Krarkode",
+        "icon": "$(link-external)"
       },
       {
         "command": "krarkode.plot.openInBrowser",
