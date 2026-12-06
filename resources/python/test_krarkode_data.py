@@ -224,6 +224,25 @@ class Tables(unittest.TestCase):
             "df_view = df[filter_mask].sort_values(by='i', ascending=False, kind='stable', na_position='last')",
         ])
         self.assert_code_matches()
+        # Non-finite numbers are code, not bare names (krarkode-f1aedc5-N1).
+        self.assertEqual(kd._number_literal("inf"), "float('inf')")
+        self.assertEqual(kd._number_literal("-Infinity"), "float('-inf')")
+        self.assertEqual(kd._number_literal("nan"), "float('nan')")
+        self.table.set_row_filters([self.filter("compare", 0, "floating", {"op": "<", "value": "inf"})])
+        self.table.set_sort([])
+        self.assert_code_matches()
+        # A table opened from inside another value refers to it by its real key
+        # (krarkode-f1aedc5-F1), or says no expression reaches it.
+        holder = {2: sample(), 0: sample().head(1)}
+        nested = kd.Table(holder[2], "ints[0]", "ints[2]")
+        nested.set_sort([{"column_index": 4, "ascending": False}])
+        code = nested.convert_to_code([], nested.sort_keys)
+        namespace = {"ints": holder}
+        exec("\n".join(code), namespace)  # noqa: S102
+        self.assertEqual(list(namespace["view"]["i"]), [40000, 3, 2, 1])
+        lost = kd.Table(sample(), "s[0]", "")
+        lost.set_sort([{"column_index": 4, "ascending": False}])
+        self.assertTrue(all(line.startswith("#") for line in lost.convert_to_code([], lost.sort_keys)))
         # An expression's view (%view df.head(3)) refers to the expression.
         head = kd.Table(sample().head(3), "df.head(3)")
         head.set_sort([{"column_index": 4, "ascending": False}])

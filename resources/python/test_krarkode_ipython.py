@@ -179,8 +179,8 @@ class DataExplorerWiring(unittest.TestCase):
         def __init__(self):
             self.opened = []
 
-        def view(self, obj, title, path):
-            self.opened.append((obj, title, path))
+        def view(self, obj, title, path, expression=None):
+            self.opened.append((obj, title, path, expression))
 
     class Comm:
         def __init__(self):
@@ -188,6 +188,39 @@ class DataExplorerWiring(unittest.TestCase):
 
         def send(self, data):
             self.sent.append(data)
+
+    def test_access_expression(self):
+        # Code that reaches a nested value: the real key, not Variables' position
+        # (krarkode-f1aedc5-F1), or "" when no expression does.
+        class Holder:
+            def __init__(self):
+                self.table = [10, 20]
+
+        ns = {
+            "d": {"sales": 1, "other": 2},
+            "ints": {2: "two", 0: "zero"},
+            "o": Holder(),
+            "nested": {("a", 1): [{"deep": 5}]},
+            "s": {3, 4},
+            "odd": {object(): 1},
+        }
+        expr = k.access_expression
+        self.assertEqual(expr(ns, ["d", "1"]), "d['other']")
+        self.assertEqual(expr(ns, ["ints", "0"]), "ints[2]")
+        self.assertEqual(expr(ns, ["o", "table", "1"]), "o.table[1]")
+        self.assertEqual(expr(ns, ["nested", "0", "0", "0"]), "nested[('a', 1)][0]['deep']")
+        self.assertEqual(expr(ns, ["s", "0"]), "")
+        self.assertEqual(expr(ns, ["odd", "0"]), "")
+        self.assertEqual(expr(ns, ["gone"]), "")
+        for path in (["d", "1"], ["ints", "0"], ["o", "table", "1"], ["nested", "0", "0", "0"]):
+            self.assertEqual(eval(expr(ns, path), {}, ns), k.resolve(ns, path), path)  # noqa: S307
+        try:
+            import pandas as pd
+        except ImportError:
+            return
+        ns = {"frame": pd.DataFrame({"x": [1, 2]}, index=["a", "b"])}
+        self.assertEqual(expr(ns, ["frame", "0", "1"]), "frame.iloc[:, 0].iloc[1]")
+        self.assertEqual(eval(expr(ns, ["frame", "0", "1"]), {}, ns), 2)  # noqa: S307
 
     def test_view_from_variables(self):
         try:
@@ -203,7 +236,9 @@ class DataExplorerWiring(unittest.TestCase):
         comm = self.Comm()
         variables.on_msg(comm, {"content": {"data": {"id": "1", "method": "view", "params": {"path": ["df"]}}}})
         self.assertEqual(comm.sent[-1], {"jsonrpc": "2.0", "id": "1", "result": None})
-        self.assertEqual(explorer.opened[-1][1:], ("df", ["df"]))
+        self.assertEqual(explorer.opened[-1][1:], ("df", ["df"], "df"))
+        variables.on_msg(comm, {"content": {"data": {"id": "3", "method": "view", "params": {"path": ["d", "0"]}}}})
+        self.assertEqual(explorer.opened[-1][1:], ("d[0]", ["d", "0"], "d['inner']"))
         self.assertEqual(k.view_title(["d", "inner"]), "d[inner]")
         variables.on_msg(comm, {"content": {"data": {"id": "2", "method": "view", "params": {"path": ["gone"]}}}})
         self.assertIn("error", comm.sent[-1])

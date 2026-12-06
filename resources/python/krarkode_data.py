@@ -62,13 +62,13 @@ def viewable(obj):
     return library(obj) is not None
 
 
-def new_table(obj, name):
+def new_table(obj, name, expression=None):
     """The Table for obj, from the module for its library."""
     if library(obj) == "polars":
         import krarkode_data_polars
 
-        return krarkode_data_polars.Table(obj, name)
-    return Table(obj, name)
+        return krarkode_data_polars.Table(obj, name, expression)
+    return Table(obj, name, expression)
 
 
 def as_frame(obj):
@@ -576,6 +576,14 @@ def code_target(name):
     return f"({name})", "view"
 
 
+def no_expression(table):
+    """The code for a table no Python expression reaches (krarkode-f1aedc5-F1): say so,
+    rather than code that runs on something else."""
+    return [
+        f"# No Python expression reaches {table.name} (a set member, or a key that isn't a literal):",
+        "# assign it to a variable and open that to get its code.",
+    ]
+
 def combine(parts):
     """Filter expressions joined left to right by their conditions: ((a & b) | c)."""
     text = None
@@ -592,10 +600,13 @@ def active_filters(row_filters):
 
 
 def _number_literal(text):
+    """A number as Python code: NaN and infinities as float('nan') and float('inf'),
+    which repr() leaves as bare names (krarkode-f1aedc5-N1)."""
     try:
         return str(int(text.strip()))
     except ValueError:
-        return repr(float(text))
+        number = float(text)
+        return repr(number) if math.isfinite(number) else f"float({str(number)!r})"
 
 
 def _pandas_value(series, text):
@@ -670,8 +681,10 @@ def pandas_filter_code(frame, ref, row_filter):
 
 def pandas_code(table, row_filters, sort_keys):
     """The pandas code for a view: a filter mask, then a stable sort, missing last."""
+    if not table.expression:
+        return no_expression(table)
     frame = table.frame
-    ref, result = code_target(table.name)
+    ref, result = code_target(table.expression)
     lines = []
     filters = active_filters(row_filters)
     if filters:
@@ -700,11 +713,14 @@ class Table:
 
     LIBRARY = "pandas"
 
-    def __init__(self, obj, name):
+    def __init__(self, obj, name, expression=None):
         load()
         self.obj = obj
         self.frame = as_frame(obj)
         self.name = name
+        # The Python code that gives the table, for Convert to Code: its name, or ""
+        # when none does (opened from Variables inside a set, say).
+        self.expression = name if expression is None else expression
         self.sort_keys = []
         self.row_filters = []
         self._rows = None
@@ -917,14 +933,14 @@ class DataExplorer:
 
         return Comm(target_name=TARGET, data={"title": title})
 
-    def view(self, obj, title, path=None):
+    def view(self, obj, title, path=None, expression=None):
         """Opens obj (a DataFrame or Series) in a new Data Explorer; path ([name, ...]
         into the namespace) is where to find it again after each cell."""
         if not viewable(obj):
             raise TypeError(
                 f"{type(obj).__name__} can't be shown in the Data Explorer (only pandas or polars DataFrames and Series)"
             )
-        table = new_table(obj, title)
+        table = new_table(obj, title, expression)
         comm = self._new_comm(title)
         self.open_tables[comm.comm_id] = (comm, table, path)
         # The table is looked up for each message: post_run can replace it.
@@ -1015,7 +1031,7 @@ class DataExplorer:
                     comm.close()
                     continue
                 if library(obj) != table.LIBRARY:
-                    self.open_tables[comm_id] = (comm, new_table(obj, table.name), path)
+                    self.open_tables[comm_id] = (comm, new_table(obj, table.name, table.expression), path)
                     event = "schema_update"
                 else:
                     event = table.follow(obj)

@@ -161,6 +161,10 @@ class Tables(unittest.TestCase):
     def test_convert_to_code(self):
         self.assertEqual(self.table.state()["supported_features"]["convert_to_code"]["code_syntaxes"], [{"code_syntax_name": "polars"}])
         self.assertEqual(self.table.convert_to_code([], []), ["df"])
+        # Non-finite numbers, and a table no expression reaches (krarkode-f1aedc5-F1, -N1).
+        self.table.set_row_filters([self.filter("compare", 0, "floating", {"op": "<", "value": "inf"})])
+        self.assert_code_matches()
+        self.assertTrue(kp.Table(sample(), "s[0]", "").convert_to_code([], [])[0].startswith("#"))
         self.table.set_row_filters([
             self.filter("between", 4, "integer", {"left_value": "2", "right_value": "40000"}, filter_id="a"),
             self.filter("is_true", 2, "boolean", filter_id="b"),

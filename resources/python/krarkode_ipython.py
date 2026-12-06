@@ -244,6 +244,49 @@ def children(obj):
     return [(k, k, v) for k, v in attrs[:MAX_CHILDREN]], len(attrs)
 
 
+def _literal_key(key):
+    """Whether a dict key's repr() is a Python literal that gives the same key back."""
+    if isinstance(key, tuple):
+        return all(_literal_key(k) for k in key)
+    if isinstance(key, float):
+        return key == key and key not in (float("inf"), float("-inf"))
+    return isinstance(key, (str, bytes, int, bool, type(None)))
+
+
+def access_expression(namespace, path):
+    """Python code that reaches the value at path (Variables' access keys: positions for
+    dict entries, list items and a table's columns or values, names for attributes), or
+    "" when no expression does (a set member, a dict key without a literal):
+    d['sales'], ints[2], o.table, df.iloc[:, 0] (krarkode-f1aedc5-F1)."""
+    if not path or path[0] not in namespace:
+        return ""
+    obj, expr = namespace[path[0]], path[0]
+    for key in path[1:]:
+        found = [v for k, _, v in children(obj)[0] if k == key]
+        if not found:
+            return ""
+        polars = _module_name(obj) == "polars"
+        if _is_dataframe(obj):
+            expr = f"{expr}.to_series({key})" if polars else f"{expr}.iloc[:, {key}]"
+        elif _is_series(obj):
+            expr = f"{expr}[{key}]" if polars else f"{expr}.iloc[{key}]"
+        elif _is_ndarray(obj) or isinstance(obj, (list, tuple)):
+            expr = f"{expr}[{key}]"
+        elif isinstance(obj, dict):
+            actual = next(itertools.islice(obj.keys(), int(key), None))
+            if not _literal_key(actual):
+                return ""
+            expr = f"{expr}[{actual!r}]"
+        elif isinstance(obj, (set, frozenset)):
+            return ""
+        elif key.isidentifier() and not keyword.iskeyword(key):
+            expr = f"{expr}.{key}"
+        else:
+            return ""
+        obj = found[0]
+    return expr
+
+
 def resolve(namespace, path):
     """The value at path (access keys from the top), or raise KeyError."""
     if not path or path[0] not in namespace:
@@ -336,7 +379,7 @@ class Variables:
                 obj = resolve(self.shell.user_ns, path)
                 if self.explorer is None:
                     raise RuntimeError("the Data Explorer didn't load in this session")
-                self.explorer.view(obj, view_title(path), path)
+                self.explorer.view(obj, view_title(path), path, access_expression(self.shell.user_ns, path))
                 result = None
             elif method == "clear":
                 for name in list(self.names()):

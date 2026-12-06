@@ -253,8 +253,10 @@ def filter_code(frame, row_filter):
 
 def polars_code(table, row_filters, sort_keys):
     """The polars code for a view: one filter, then a stable sort, nulls last."""
+    if not table.expression:
+        return kd.no_expression(table)
     frame = table.frame
-    ref, result = kd.code_target(table.name)
+    ref, result = kd.code_target(table.expression)
     filters = kd.active_filters(row_filters)
     if not filters and not sort_keys:
         return [ref]
@@ -480,11 +482,12 @@ class Table:
 
     LIBRARY = "polars"
 
-    def __init__(self, obj, name):
+    def __init__(self, obj, name, expression=None):
         load()
         self.obj = obj
         self.frame = as_frame(obj)
         self.name = name
+        self.expression = name if expression is None else expression  # as krarkode_data.Table
         self.sort_keys = []
         self.row_filters = []
         self._rows = None
