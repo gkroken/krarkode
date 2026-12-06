@@ -413,6 +413,56 @@ def column_profile(values, kind, specs, options):
     return out
 
 
+# --- Column search -----------------------------------------------------------------
+
+
+def _name_matches(name, params):
+    """Whether a column name matches a text search. Only the chosen search type is
+    tried: a term like "(" is plain text to "contains", and an invalid regex for
+    "regex_match" matches nothing rather than failing (krarkode-d08918b-F1)."""
+    term = params.get("term", "")
+    sensitive = bool(params.get("case_sensitive"))
+    how = params.get("search_type", "contains")
+    if how == "regex_match":
+        try:
+            return re.search(term, name, 0 if sensitive else re.IGNORECASE) is not None
+        except re.error:
+            return False
+    text, term = (name, term) if sensitive else (name.lower(), term.lower())
+    if how == "contains":
+        return term in text
+    if how == "not_contains":
+        return term not in text
+    if how == "starts_with":
+        return text.startswith(term)
+    if how == "ends_with":
+        return text.endswith(term)
+    return True
+
+
+# --- Noticing changes --------------------------------------------------------------
+
+# Frames up to this many cells are hashed whole after each cell (about 60 ms for a
+# million rows of three columns); bigger ones by a spread of sampled rows.
+FULL_HASH_CELLS = 3_000_000
+SAMPLED_ROWS = 2_000
+
+
+def fingerprint(frame):
+    """What a table looked like: its shape, columns, dtypes and a hash of its values
+    (all of them, or sampled rows for a big frame). The digest is None when the values
+    can't be hashed (lists in a column, say): such a table counts as changed."""
+    meta = (frame.shape, tuple(map(str, frame.columns)), tuple(map(str, frame.dtypes)))
+    try:
+        part = frame
+        if frame.size > FULL_HASH_CELLS and len(frame) > SAMPLED_ROWS:
+            part = frame.iloc[np.unique(np.linspace(0, len(frame) - 1, SAMPLED_ROWS).astype(int))]
+        digest = int(pd.util.hash_pandas_object(part, index=True).sum())
+    except Exception:
+        digest = None
+    return meta, digest
+
+
 # --- One table ---------------------------------------------------------------------
 
 
@@ -428,14 +478,22 @@ class Table:
         self.sort_keys = []
         self.row_filters = []
         self._rows = None
+        self.fingerprint = fingerprint(self.frame)
 
-    def replace(self, obj):
-        """New data under the same name; returns the event to send ("schema_update" if
-        its columns changed, which drops sorting and filters, else "data_update")."""
-        frame = as_frame(obj)
-        same = list(map(str, frame.columns)) == list(map(str, self.frame.columns)) and list(frame.dtypes) == list(self.frame.dtypes)
-        self.obj, self.frame, self._rows = obj, frame, None
-        if same:
+    def follow(self, obj):
+        """The variable's value after a cell; returns the event to send: None if nothing
+        changed (the row order stays cached: a sorted big table isn't sorted again after
+        every cell, krarkode-d08918b-N1), "data_update" if the values did, or
+        "schema_update" if the columns did, which drops sorting and filters."""
+        # A Series is shown as a frame made from it, maybe a copy: made again each time.
+        same_frame = obj is self.obj and isinstance(obj, pd.DataFrame)
+        frame = self.frame if same_frame else as_frame(obj)
+        now = fingerprint(frame)
+        if obj is self.obj and now == self.fingerprint and now[1] is not None:
+            return None
+        same_columns = now[0][1:] == self.fingerprint[0][1:]
+        self.obj, self.frame, self._rows, self.fingerprint = obj, frame, None, now
+        if same_columns:
             return "data_update"
         self.sort_keys, self.row_filters = [], []
         return "schema_update"
@@ -569,17 +627,7 @@ class Table:
             for column_filter in filters:
                 params = column_filter.get("params") or {}
                 if column_filter.get("filter_type") == "text_search":
-                    term = params.get("term", "")
-                    text = name if params.get("case_sensitive") else name.lower()
-                    term = term if params.get("case_sensitive") else term.lower()
-                    how = params.get("search_type", "contains")
-                    keep = {
-                        "contains": term in text,
-                        "not_contains": term not in text,
-                        "starts_with": text.startswith(term),
-                        "ends_with": text.endswith(term),
-                        "regex_match": re.search(params.get("term", ""), name, 0 if params.get("case_sensitive") else re.IGNORECASE) is not None,
-                    }.get(how, True)
+                    keep = _name_matches(name, params)
                 elif column_filter.get("filter_type") == "match_data_types":
                     keep = kind in (params.get("display_types") or [])
                 if not keep:
@@ -744,8 +792,9 @@ class DataExplorer:
                     self.open_tables.pop(comm_id, None)
                     comm.close()
                     continue
-                event = table.replace(obj)
-                comm.send({"jsonrpc": "2.0", "method": event, "params": {}})
+                event = table.follow(obj)
+                if event:
+                    comm.send({"jsonrpc": "2.0", "method": event, "params": {}})
             except Exception:
                 pass
 

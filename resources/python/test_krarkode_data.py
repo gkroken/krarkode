@@ -201,6 +201,13 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.table.search_schema([text("S")], "original"), {"matches": [1]})
         self.assertEqual(self.table.search_schema([{"filter_type": "match_data_types", "params": {"display_types": ["integer", "floating"]}}], "original"), {"matches": [0, 4]})
         self.assertEqual(self.table.search_schema([], "descending_name"), {"matches": [1, 0, 4, 3, 2]})
+        # Regex characters are plain text except for regex_match, where an invalid
+        # pattern matches nothing (krarkode-d08918b-F1).
+        priced = kd.Table(pd.DataFrame({"price ($)": [1], "[x]": [2]}), "p")
+        self.assertEqual(priced.search_schema([text("(")], "original"), {"matches": [0]})
+        self.assertEqual(priced.search_schema([text("[", "starts_with")], "original"), {"matches": [1]})
+        self.assertEqual(priced.search_schema([text("(", "regex_match")], "original"), {"matches": []})
+        self.assertEqual(priced.search_schema([text(r"\(\$", "regex_match")], "original"), {"matches": [0]})
 
     def test_profiles(self):
         profile = self.table.profiles([{
@@ -274,10 +281,20 @@ class Comms(unittest.TestCase):
     def test_follows_the_variable(self):
         comm = self.explorer.view(self.namespace["df"], "df", ["df"])
         snapshot = self.explorer.view(self.namespace["df"], "df.head()", None)
+        table = self.explorer.open_tables[comm.comm_id][1]
+        comm.request("set_sort_columns", {"sort_keys": [{"column_index": 0, "ascending": True}]})
+        rows = table.rows
+        comm.sent.clear()
+        # A cell that doesn't touch df: no update, and the sorted order stays cached
+        # (krarkode-d08918b-N1).
+        self.explorer.post_run(self.resolve)
+        self.assertEqual(comm.sent, [])
+        self.assertIs(table.rows, rows)
+        # An edit in place, anywhere: an update.
+        self.namespace["df"].loc[2, "i"] = 99
         self.explorer.post_run(self.resolve)
         self.assertEqual(comm.sent[-1]["method"], "data_update")
         self.assertEqual(snapshot.sent, [])  # an expression's result doesn't follow anything
-        comm.request("set_sort_columns", {"sort_keys": [{"column_index": 0, "ascending": True}]})
         self.namespace["df"] = sample().assign(extra=1)
         self.explorer.post_run(self.resolve)
         self.assertEqual(comm.sent[-1]["method"], "schema_update")
@@ -287,6 +304,25 @@ class Comms(unittest.TestCase):
         self.explorer.post_run(self.resolve)
         self.assertTrue(comm.closed)
         self.assertNotIn(comm.comm_id, self.explorer.open_tables)
+
+    def test_a_series_edited_in_place(self):
+        self.namespace["s"] = pd.Series([1, 2, 3], name="s")
+        comm = self.explorer.view(self.namespace["s"], "s", ["s"])
+        self.explorer.post_run(self.resolve)
+        self.assertEqual(comm.sent, [])
+        self.namespace["s"].iloc[1] = 20
+        self.explorer.post_run(self.resolve)
+        self.assertEqual(comm.sent[-1]["method"], "data_update")
+        values = comm.request("get_data_values", {"columns": [{"column_index": 0, "spec": {"indices": [1]}}], "format_options": FMT})[0]
+        self.assertEqual(values["result"], {"columns": [["20"]]})
+
+    def test_a_big_frame_is_sampled_and_unhashable_values_count_as_changed(self):
+        kd.load()
+        big = pd.DataFrame({"a": np.arange(kd.FULL_HASH_CELLS + 10)})
+        before = kd.fingerprint(big)
+        big.iloc[0, 0] = -1  # the first row is always sampled
+        self.assertNotEqual(kd.fingerprint(big), before)
+        self.assertIsNone(kd.fingerprint(pd.DataFrame({"l": [[1], [2]]}))[1])
 
     def test_only_tables(self):
         with self.assertRaises(TypeError):
