@@ -112,9 +112,12 @@ export class HtmlViewer implements vscode.Disposable {
     }
 
     /**
-     * Ark's show_url: a Shiny app or another web server R started. As in Positron, a
-     * local one shows in the Viewer (through code-server's port proxy, so it works in
-     * a browser on another machine) and anything else opens in the browser.
+     * Ark's show_url: a Shiny app or another web server R started. A local one shows
+     * in an editor tab beside the code (through code-server's port proxy, so it works
+     * in a browser on another machine); anything else opens in the browser. Not in the
+     * side bar's Viewer, even when that is where HTML goes: an app needs room, and VS
+     * Code can't resize a side bar view, so it got a sliver below Variables and Plots.
+     * One tab for apps, reused, like RStudio's "Run in Window" (its Run App default).
      */
     public async showUrl(url: string): Promise<void> {
         let uri: vscode.Uri;
@@ -134,11 +137,8 @@ export class HtmlViewer implements vscode.Disposable {
             surface.webview.html = urlViewerHtml(external, url);
             surface.setTitle(title);
         };
-        if (this.useSideBar()) {
-            await this.showInViewerSurface(load);
-            return;
-        }
-        const panel = this.getOrCreatePanel('viewer', 'Viewer', this.getViewColumn());
+        const column = this.useSideBar() ? vscode.ViewColumn.Beside : this.getViewColumn();
+        const panel = this.getOrCreatePanel('app', 'App', column);
         await load(panelSurface(panel));
         panel.reveal(undefined, true);
     }
