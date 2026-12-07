@@ -43,6 +43,8 @@ export type ToView =
           queued: number;
           /** The kernel's current prompt, if not the usual one ("Browse[1]>"). */
           prompt?: string;
+          /** Nothing has been typed in the active session yet (it was just started). */
+          fresh?: boolean;
       }
     | { type: 'transcript'; session: string; items: TranscriptItem[] }
     | { type: 'ops'; session: string; ops: TranscriptOp[] }

@@ -56,3 +56,22 @@ export function kernelPrompt(input: string): string | undefined {
     const trimmed = input.trim();
     return trimmed && trimmed !== '>' && trimmed !== '>>>' ? trimmed : undefined;
 }
+
+/**
+ * The Console moved from one session to another: what the new one's input box starts
+ * with. A session just started (a new session, a picked R version) takes the text typed
+ * but not sent in the one shown before, which keeps it too: typing while a new session
+ * comes up loses nothing. Otherwise each session keeps its own draft.
+ */
+export function draftOnSwitch(
+    drafts: Record<string, string>,
+    from: string | undefined,
+    to: string,
+    fresh: boolean,
+): string {
+    const own = drafts[to] ?? '';
+    if (own || !fresh || !from || from === to) {
+        return own;
+    }
+    return drafts[from] ?? '';
+}

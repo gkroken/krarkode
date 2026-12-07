@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { applyCarriageReturns, parseAnsi, styleCss } from '../ansi';
 import { isIncomplete, tokenize } from '../highlight';
 import { pythonIndentAfter } from '../pyHighlight';
-import { kernelPrompt, promptFor, promptWidth } from '../transcript';
+import { draftOnSwitch, kernelPrompt, promptFor, promptWidth } from '../transcript';
 
 describe('parseAnsi', () => {
     test('colours, bold and reset', () => {
@@ -147,5 +147,16 @@ describe("the kernel's prompt", () => {
         expect(kernelPrompt('> ')).toBeUndefined();
         expect(kernelPrompt('>>> ')).toBeUndefined();
         expect(kernelPrompt('Browse[2]> ')).toBe('Browse[2]>');
+    });
+});
+
+describe('draftOnSwitch (atelier-961f8b4-N2)', () => {
+    test('a session just started takes the text not yet sent', () => {
+        expect(draftOnSwitch({ R: 'library(dplyr)' }, 'R', 'R-2', true)).toBe('library(dplyr)');
+    });
+    test('a session with its own draft, or one already used, keeps its own', () => {
+        expect(draftOnSwitch({ R: 'a', 'R-2': 'b' }, 'R', 'R-2', true)).toBe('b');
+        expect(draftOnSwitch({ R: 'a' }, 'R', 'R-2', false)).toBe('');
+        expect(draftOnSwitch({ R: 'a' }, undefined, 'R-2', true)).toBe('');
     });
 });

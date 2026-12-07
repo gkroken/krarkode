@@ -3,7 +3,7 @@
     import AnsiText from './AnsiText.svelte';
     import CodeText from './CodeText.svelte';
     import InputEditor from './InputEditor.svelte';
-    import { applyOps, promptFor, promptWidth } from './transcript';
+    import { applyOps, draftOnSwitch, promptFor, promptWidth } from './transcript';
     import type { CompletionItem, FromView, SessionStatus, ToView, TranscriptItem } from './protocol';
 
     declare const acquireVsCodeApi: () => {
@@ -81,7 +81,21 @@
     function handle(message: ToView): void {
         const follow = atBottom();
         switch (message.type) {
-            case 'state':
+            case 'state': {
+                const from = active;
+                if (message.active && message.active !== from) {
+                    // A new session taking over the Console: what was being typed comes
+                    // with it, and so does the keyboard (draftOnSwitch).
+                    const carried = draftOnSwitch(drafts, from, message.active, message.fresh ?? false);
+                    if (carried && carried !== drafts[message.active]) {
+                        drafts[message.active] = carried;
+                        vscode.setState({ drafts });
+                    }
+                    const el = document.activeElement;
+                    if (el instanceof HTMLTextAreaElement && /console input$/.test(el.getAttribute('aria-label') ?? '')) {
+                        void tick().then(() => editor?.focus());
+                    }
+                }
                 sessions = message.sessions;
                 active = message.active;
                 language = message.language ?? 'r';
@@ -90,6 +104,7 @@
                 prompt = message.prompt;
                 queued = message.queued;
                 break;
+            }
             case 'transcript':
                 items = message.items;
                 void scrollToBottom();

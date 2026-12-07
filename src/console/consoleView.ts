@@ -386,6 +386,7 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
             version: session?.version,
             queued: session?.queued ?? 0,
             prompt: session?.prompt,
+            fresh: session ? !session.items.some((item) => item.kind === 'input') : undefined,
         });
     }
 
