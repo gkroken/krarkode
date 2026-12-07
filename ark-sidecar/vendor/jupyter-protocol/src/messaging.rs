@@ -223,6 +223,7 @@ where
 ///         user_expressions: Default::default(),
 ///         allow_stdin: true,
 ///         stop_on_error: false,
+///         positron: None,
 ///     },
 ///     None,
 /// );
@@ -234,7 +235,7 @@ where
 /// # use jupyter_protocol::messaging::{JupyterMessage, JupyterMessageContent, ReplyStatus, ExecuteRequest, ExecuteReply};
 /// # let parent = JupyterMessage::new(ExecuteRequest {
 /// #     code: "".to_string(), silent: false, store_history: true,
-/// #     user_expressions: Default::default(), allow_stdin: true, stop_on_error: false,
+/// #     user_expressions: Default::default(), allow_stdin: true, stop_on_error: false, positron: None,
 /// # }, None);
 /// let reply = JupyterMessage::new(
 ///     ExecuteReply {
@@ -858,6 +859,11 @@ pub struct ExecuteRequest {
     pub allow_stdin: bool,
     #[serde(default = "default_stop_on_error")]
     pub stop_on_error: bool,
+    /// Positron's extension: `{"code_location": {"uri", "range"}}`, where the code came
+    /// from in a file. Ark uses it to put the file's breakpoints into the code. (Vendored
+    /// change; see VENDORED.md.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub positron: Option<serde_json::Value>,
 }
 
 /// Serializes the `user_expressions`.
@@ -902,6 +908,7 @@ impl Default for ExecuteRequest {
             user_expressions: None,
             allow_stdin: false,
             stop_on_error: true,
+            positron: None,
         }
     }
 }
@@ -1070,6 +1077,7 @@ pub enum Stdio {
 ///     user_expressions: None,
 ///     allow_stdin: false,
 ///     stop_on_error: true,
+///     positron: None,
 /// };
 ///
 /// let incoming_message: JupyterMessage = execute_request.into();
@@ -1148,6 +1156,7 @@ pub struct Transient {
 ///     user_expressions: None,
 ///     allow_stdin: false,
 ///     stop_on_error: true,
+///     positron: None,
 /// }.into();
 ///
 /// // As a side effect of execution, the kernel can send `display_data` messages to the UI/client.
@@ -1997,6 +2006,7 @@ mod test {
             user_expressions: Some(HashMap::new()),
             allow_stdin: false,
             stop_on_error: true,
+            positron: None,
         };
         let request_value = serde_json::to_value(request).unwrap();
 
@@ -2021,6 +2031,7 @@ mod test {
             user_expressions: None,
             allow_stdin: false,
             stop_on_error: true,
+            positron: None,
         };
         let request_value = serde_json::to_value(request).unwrap();
 
@@ -2246,6 +2257,7 @@ mod test {
             )])),
             allow_stdin: false,
             stop_on_error: true,
+            positron: None,
         };
         let request_value = serde_json::to_value(request.clone()).unwrap();
 

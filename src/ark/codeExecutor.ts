@@ -6,6 +6,13 @@ import * as sessionRegistry from './sessionRegistry';
 import type { ArkSessionEntry } from './sessionRegistry';
 import { getLogger, LogCategory } from '../logging/logger';
 import { getStatementRange } from './statementRange';
+import type { CodeLocation } from '../console/replClient';
+
+type ConsoleRunner = (
+    entry: ArkSessionEntry,
+    text: string,
+    location?: CodeLocation,
+) => Promise<vscode.Terminal | undefined | 'done'>;
 
 /**
  * Get selected text or word under cursor.
@@ -32,6 +39,28 @@ export function getWordOrSelection(): string | undefined {
 export interface SelectionInfo {
     selectedText: string;
     linesDownToMoveCursor: number;
+    /** Where selectedText is in the document, when it is the document's text there. */
+    range?: vscode.Range;
+}
+
+/**
+ * Where code from an R file sits in it, for the console to pass to Ark
+ * (execute_request's `positron.code_location`), which puts the file's breakpoints into
+ * the code with it. Lines count from 0 and characters are UTF-8 bytes, as Ark reads them.
+ */
+export function codeLocation(document: vscode.TextDocument, range: vscode.Range): CodeLocation | undefined {
+    if (document.languageId !== 'r') {
+        return undefined;
+    }
+    const bytes = (position: vscode.Position): number =>
+        Buffer.byteLength(document.lineAt(position.line).text.slice(0, position.character), 'utf8');
+    return {
+        uri: document.uri.toString(),
+        range: {
+            start: { line: range.start.line, character: bytes(range.start) },
+            end: { line: range.end.line, character: bytes(range.end) },
+        },
+    };
 }
 
 /**
@@ -52,6 +81,7 @@ export async function getSelection(
         return {
             selectedText: textEditor.document.getText(selection),
             linesDownToMoveCursor: 0,
+            range: new vscode.Range(selection.start, selection.end),
         };
     }
 
@@ -70,6 +100,7 @@ export async function getSelection(
             return {
                 selectedText: text,
                 linesDownToMoveCursor: linesDown,
+                ...(result.code === undefined ? { range: result.range } : {}),
             };
         }
     }
@@ -79,6 +110,7 @@ export async function getSelection(
     return {
         selectedText: line.text,
         linesDownToMoveCursor: 1,
+        range: line.range,
     };
 }
 
@@ -128,10 +160,17 @@ export class CodeExecutor implements vscode.Disposable {
         this.getClient = getClient ?? (() => undefined);
     }
 
-    private runInConsole?: (entry: ArkSessionEntry, text: string) => Promise<vscode.Terminal | undefined | 'done'>;
+    private runInConsole?: ConsoleRunner;
+
+    private beforeRun?: (location: CodeLocation) => Promise<void>;
+
+    /** Runs before code from a file goes to R, once its session is there (the debugger's wait). */
+    setBeforeRun(hook: (location: CodeLocation) => Promise<void>): void {
+        this.beforeRun = hook;
+    }
 
     /** Where code runs: the session manager's console (panel, or the session's terminal). */
-    setConsoleRunner(run: (entry: ArkSessionEntry, text: string) => Promise<vscode.Terminal | undefined | 'done'>): void {
+    setConsoleRunner(run: ConsoleRunner): void {
         this.runInConsole = run;
     }
 
@@ -300,6 +339,9 @@ export class CodeExecutor implements vscode.Disposable {
         if (!selectionInfo) {
             return;
         }
+        const document = vscode.window.activeTextEditor?.document;
+        const location =
+            document && selectionInfo.range ? codeLocation(document, selectionInfo.range) : undefined;
         if (moveCursor && selectionInfo.linesDownToMoveCursor > 0) {
             const textEditor = vscode.window.activeTextEditor;
             if (!textEditor) {
@@ -316,7 +358,7 @@ export class CodeExecutor implements vscode.Disposable {
             });
             await vscode.commands.executeCommand('cursorMove', { to: 'wrappedLineFirstNonWhitespaceCharacter' });
         }
-        await this.runTextInArk(selectionInfo.selectedText);
+        await this.runTextInArk(selectionInfo.selectedText, true, location);
     }
 
     /**
@@ -333,13 +375,16 @@ export class CodeExecutor implements vscode.Disposable {
     /**
      * Run text in the Ark session via the active terminal.
      */
-    private async runTextInArk(text: string, execute: boolean = true): Promise<void> {
+    private async runTextInArk(text: string, execute: boolean = true, location?: CodeLocation): Promise<void> {
         const entry = await this.pickSessionForExecution();
         if (!entry) {
             return;
         }
 
-        const target = this.runInConsole ? await this.runInConsole(entry, text) : this.getActiveTerminal();
+        if (location && this.beforeRun) {
+            await this.beforeRun(location);
+        }
+        const target = this.runInConsole ? await this.runInConsole(entry, text, location) : this.getActiveTerminal();
         if (target === 'done') {
             await sessionRegistry.updateSessionAttachmentValidated(entry.name, new Date().toISOString());
             return;

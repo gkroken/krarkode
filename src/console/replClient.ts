@@ -6,6 +6,16 @@ import * as readline from 'readline';
 import type { CompletionItem } from '../html/console/protocol';
 import type { JupyterOutput } from '../notebook/outputs';
 
+/**
+ * Where code sent to the console came from in a file, as Positron sends it to Ark
+ * (execute_request's `positron.code_location`): lines from 0, characters in UTF-8 bytes.
+ * Ark puts the file's breakpoints into the code with it.
+ */
+export interface CodeLocation {
+    uri: string;
+    range: { start: { line: number; character: number }; end: { line: number; character: number } };
+}
+
 export type ReplEvent =
     | { type: 'ready'; r_version: string | null; version?: string | null; completion: boolean }
     | { type: 'output'; text: string }
@@ -156,8 +166,9 @@ export class ReplClient {
         return this.closed;
     }
 
-    execute(code: string): void {
-        this.send({ type: 'execute', code });
+    /** `location`: where the code came from in a file, for Ark's breakpoints. */
+    execute(code: string, location?: CodeLocation): void {
+        this.send(location ? { type: 'execute', code, location } : { type: 'execute', code });
     }
 
     inputReply(value: string): void {

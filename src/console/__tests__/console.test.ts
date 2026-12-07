@@ -42,6 +42,20 @@ function setup(items: TranscriptItem[] = [], maxChars?: number) {
 }
 
 describe('ConsoleSession', () => {
+    test("code from a file keeps its location to the kernel, also when queued (Ark's breakpoints)", () => {
+        const { session, client } = setup();
+        const location = {
+            uri: 'file:///w/a.R',
+            range: { start: { line: 2, character: 0 }, end: { line: 4, character: 1 } },
+        };
+        session.execute('f()', location);
+        session.execute('g()');
+        session.handleEvent({ type: 'ready', r_version: 'R version 4.5.3 (2026-03-11)', completion: true });
+        expect(client.execute).toHaveBeenCalledWith('f()', location);
+        session.handleEvent({ type: 'done' });
+        expect(client.execute).toHaveBeenLastCalledWith('g()');
+    });
+
     test('waits for ready, then runs queued code in order', () => {
         const { session, client, view } = setup();
         session.execute('1 + 1');

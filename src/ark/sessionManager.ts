@@ -15,6 +15,7 @@ import * as tmuxUtil from './tmuxUtil';
 import type { ConsoleHost, ConsoleView } from '../console/consoleView';
 import { dedent, nextStatementLine, pythonStatementAt } from '../python/pythonStatement';
 import { findPythonInterpreter, hasIpykernel, installIpykernel, pythonKernelCommand, pythonStartupScript } from '../python/pythonKernel';
+import type { CodeLocation } from '../console/replClient';
 
 type ArkKernelStatus = 'idle' | 'busy' | 'starting' | 'reconnecting' | 'unknown';
 
@@ -533,14 +534,18 @@ export class ArkSessionManager {
      * Runs code in the session's console: the Console panel, or the session's own
      * console terminal (falling back to the active terminal).
      */
-    async runInConsole(entry: ArkSessionEntry, text: string): Promise<vscode.Terminal | undefined | 'done'> {
+    async runInConsole(
+        entry: ArkSessionEntry,
+        text: string,
+        location?: CodeLocation,
+    ): Promise<vscode.Terminal | undefined | 'done'> {
         if (this.usePanelConsole()) {
             // e.g. after a window reload: the code's session becomes the one the status
             // bar, variables and plots follow.
             if (this.activeEntryName !== entry.name) {
                 this.setActiveSession(entry);
             }
-            await this.consoleView!.execute(entry.name, text);
+            await this.consoleView!.execute(entry.name, text, location);
             return 'done';
         }
         const own = vscode.window.terminals

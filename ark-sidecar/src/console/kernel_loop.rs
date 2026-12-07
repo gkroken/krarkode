@@ -27,8 +27,9 @@ const EXIT_AFTER_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Request sent from the reedline loop to the kernel loop.
 pub(crate) enum ConsoleRequest {
-    /// Execute R code.
-    Execute(String),
+    /// Execute R code; with where it came from in a file, as Positron sends it
+    /// (`{"uri", "range"}`), Ark puts that file's breakpoints into it.
+    Execute(String, Option<Value>),
     /// Execute R code and then exit the console (used for confirmed q()/quit()).
     ExecuteAndExit(String),
     /// Exit the console.
@@ -46,10 +47,12 @@ pub(crate) fn rpc_unavailable_reply(method: &str) -> Value {
     )
 }
 
-/// An execute_request that lets the kernel ask for input on the stdin channel.
-fn console_execute_request(code: String) -> ExecuteRequest {
+/// An execute_request that lets the kernel ask for input on the stdin channel, with
+/// the code's location in a file when it has one.
+pub(crate) fn console_execute_request(code: String, location: Option<Value>) -> ExecuteRequest {
     let mut request = ExecuteRequest::new(code);
     request.allow_stdin = true;
+    request.positron = location.map(|l| serde_json::json!({ "code_location": l }));
     request
 }
 
@@ -118,7 +121,7 @@ pub(crate) async fn run_kernel_loop(
                             tokio::time::Instant::now() + EXIT_AFTER_EXEC_TIMEOUT,
                         );
                         debug!(code_len = code.len(), exit_after = true, "Console kernel_loop: execute-and-exit request");
-                        let execute_request = console_execute_request(code);
+                        let execute_request = console_execute_request(code, None);
                         let message = JupyterMessage::new(execute_request, None);
                         let msg_id = message.header.msg_id.clone();
                         completion.started(&msg_id);
@@ -140,9 +143,9 @@ pub(crate) async fn run_kernel_loop(
                             break;
                         }
                     }
-                    Some(ConsoleRequest::Execute(code)) => {
+                    Some(ConsoleRequest::Execute(code, location)) => {
                         debug!(code_len = code.len(), "Console kernel_loop: execute request");
-                        let execute_request = console_execute_request(code);
+                        let execute_request = console_execute_request(code, location);
                         let message = JupyterMessage::new(execute_request, None);
                         let msg_id = message.header.msg_id.clone();
                         completion.started(&msg_id);

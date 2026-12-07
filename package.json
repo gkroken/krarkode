@@ -48,6 +48,20 @@
   ],
   "main": "./dist/extension.js",
   "contributes": {
+    "breakpoints": [
+      {
+        "language": "r"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "ark",
+        "label": "R (Ark)",
+        "languages": [
+          "r"
+        ]
+      }
+    ],
     "grammars": [
       {
         "language": "r",

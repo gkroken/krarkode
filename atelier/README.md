@@ -143,3 +143,17 @@ pull requests. The rest is Atelier's own.
   connections again. odbc connections register themselves, as in Positron.
 
   ![Running a function that returns a connection: it shows in Connections, opens to a table's columns, and Preview opens the table in the Data Explorer](media/connections.gif)
+- **R's debugger** in VS Code's debug UI (`src/debug`), on Ark's debug adapter, as in
+  Positron: breakpoints in R files (F9, or the gutter), `browser()`, `debug()` and
+  `debugonce()`. When R stops, the stopped line is marked,
+  Run and Debug opens with the call stack and each frame's variables, and the toolbar
+  steps (F10, F11, Shift+F11), continues (F5) or stops (quits R's debugger). A step
+  shows in the Console as R's own command (`n`, `s`, `f`, `c`, `Q`), and the Console
+  can step too. While R isn't in its debugger there is no debug session, so no toolbar
+  or orange status bar while code just runs. Breakpoints work in code run from the
+  editor (Ctrl+Enter: the code is sent with its file and lines, as Positron sends it)
+  and in `source()`; the first run waits until R has the file's breakpoints. Errors,
+  Warnings and Interrupts (in Breakpoints, listed while R is in its debugger) stop R
+  where they happen; the choice is kept for later sessions.
+
+  ![A breakpoint in an R function stops R: the stopped line, the call stack and the function's variables; a step shows as n in the Console](media/debugger.gif)

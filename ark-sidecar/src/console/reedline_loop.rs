@@ -473,7 +473,7 @@ fn run_reedline_loop_inner(
 
                 // Send code to kernel loop for execution
                 if request_tx
-                    .blocking_send(ConsoleRequest::Execute(line))
+                    .blocking_send(ConsoleRequest::Execute(line, None))
                     .is_err()
                 {
                     debug!("Console reedline_loop: request channel closed, exiting");

@@ -12,6 +12,7 @@ import { HelpManager } from './help/helpManager';
 import { VariablesService } from './variables/variablesService';
 import { ConnectionsService } from './connections/connectionsService';
 import { registerConnectionsView } from './connections/connectionsTree';
+import { registerDebugger } from './debug/debugSetup';
 import { VariablesManager } from './variables/variablesManager';
 import { DataExplorerManager } from './dataExplorer/dataExplorerManager';
 import * as util from './util';
@@ -41,6 +42,8 @@ let variablesManager: VariablesManager | undefined;
 let dataExplorerManager: DataExplorerManager | undefined;
 let configurationWatcher: ConfigurationWatcher | undefined;
 let activeSessionConnectionFile: string | undefined;
+/** The session the sidecar follows (set before it attaches: the debugger asks its language). */
+let activeSessionEntry: ArkSessionEntry | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
     setExtensionContext(context);
@@ -138,6 +141,16 @@ export function activate(context: vscode.ExtensionContext): void {
     const connectionsService = new ConnectionsService(sidecarManager, (m) => connectionsLog.appendLine(m));
     context.subscriptions.push(connectionsService, ...registerConnectionsView(connectionsService));
 
+    // R's debugger: breakpoints, browser() and debug() in VS Code's debug UI, on Ark's DAP.
+    const rDebugger = registerDebugger(
+        sidecarManager,
+        () => sessionRegistry.languageOf(activeSessionEntry) === 'r',
+        // Steps run in the console as typed (codeExecutor exists by the time R stops).
+        (code) => void codeExecutor?.runCode(code),
+        context.globalStorageUri.fsPath,
+    );
+    context.subscriptions.push(...rDebugger.disposables);
+
     sessionManager = new ArkSessionManager();
     sessionManager.registerCommands(context);
 
@@ -160,6 +173,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // When active session changes, attach sidecar to connection file
     sessionManager.setActiveSessionHandler((entry: ArkSessionEntry | undefined) => {
+        activeSessionEntry = entry;
         const nextConnectionFile = entry?.connectionFilePath;
         const connectionChanged = activeSessionConnectionFile !== nextConnectionFile;
         activeSessionConnectionFile = nextConnectionFile;
@@ -195,6 +209,8 @@ export function activate(context: vscode.ExtensionContext): void {
     });
 
     codeExecutor = new CodeExecutor(() => languageService?.getClient());
+    // Code from a file with breakpoints waits until Ark has them (the first run starts R).
+    codeExecutor.setBeforeRun((location) => rDebugger.bridge.whenReady(vscode.Uri.parse(location.uri).fsPath));
     codeExecutor.registerCommands(context);
 
     // The Console panel tab (src/console): one view for all sessions.
@@ -222,7 +238,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }
     });
     const manager = sessionManager;
-    codeExecutor.setConsoleRunner((entry, text) => manager.runInConsole(entry, text));
+    codeExecutor.setConsoleRunner((entry, text, location) => manager.runInConsole(entry, text, location));
 
     // The kernel's front-end requests (rstudioapi calls that wait for an answer), which
     // consoles pass on over a socket: without an answer R would wait forever.

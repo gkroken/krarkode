@@ -56,7 +56,13 @@ const COMPLETION_TIMEOUT: Duration = Duration::from_millis(1500);
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ReplRequest {
-    Execute { code: String },
+    /// `location`: where the code came from in a file (`{"uri", "range"}`, lines from 0,
+    /// characters in UTF-8 bytes), so Ark can put that file's breakpoints into it.
+    Execute {
+        code: String,
+        #[serde(default)]
+        location: Option<Value>,
+    },
     InputReply { value: String },
     Interrupt,
     Complete { id: u64, code: String, cursor: usize },
@@ -196,8 +202,8 @@ pub(crate) async fn run_repl(
                 }
             };
             match request {
-                ReplRequest::Execute { code } => {
-                    let _ = request_tx.send(ConsoleRequest::Execute(code)).await;
+                ReplRequest::Execute { code, location } => {
+                    let _ = request_tx.send(ConsoleRequest::Execute(code, location)).await;
                 }
                 ReplRequest::InputReply { value } => {
                     let _ = request_tx.send(ConsoleRequest::InputReply(value)).await;
@@ -281,8 +287,19 @@ mod tests {
     fn requests_parse() {
         assert_eq!(
             serde_json::from_str::<ReplRequest>(r#"{"type":"execute","code":"1+1"}"#).unwrap(),
-            ReplRequest::Execute { code: "1+1".into() }
+            ReplRequest::Execute { code: "1+1".into(), location: None }
         );
+        let location = json!({ "uri": "file:///w/a.R", "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 4, "character": 1 } } });
+        assert_eq!(
+            serde_json::from_str::<ReplRequest>(&json!({ "type": "execute", "code": "f()", "location": location }).to_string()).unwrap(),
+            ReplRequest::Execute { code: "f()".into(), location: Some(location.clone()) }
+        );
+        // Ark reads it from the execute_request's `positron.code_location`.
+        let request = serde_json::to_value(super::super::kernel_loop::console_execute_request("f()".into(), Some(location.clone()))).unwrap();
+        assert_eq!(request["positron"]["code_location"], location);
+        assert_eq!(request["allow_stdin"], json!(true));
+        let plain = serde_json::to_value(super::super::kernel_loop::console_execute_request("1".into(), None)).unwrap();
+        assert!(plain.get("positron").is_none(), "no positron field without a location: {plain}");
         assert_eq!(
             serde_json::from_str::<ReplRequest>(r#"{"type":"complete","id":4,"code":"pri","cursor":3}"#).unwrap(),
             ReplRequest::Complete { id: 4, code: "pri".into(), cursor: 3 }

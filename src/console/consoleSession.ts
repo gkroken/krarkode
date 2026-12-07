@@ -2,12 +2,12 @@
 // code waiting to run. Drives a ReplClient; free of VS Code APIs, so it is unit-tested.
 
 import type { SessionStatus, TranscriptItem, TranscriptOp } from '../html/console/protocol';
-import type { ReplEvent } from './replClient';
+import type { CodeLocation, ReplEvent } from './replClient';
 import { kernelPrompt } from '../html/console/transcript';
 
 /** The parts of ReplClient a session uses. */
 export interface ReplLike {
-    execute(code: string): void;
+    execute(code: string, location?: CodeLocation): void;
     inputReply(value: string): void;
     interrupt(): void;
     dispose(): void;
@@ -56,7 +56,7 @@ export class ConsoleSession {
     version: string | undefined;
     /** The kernel's prompt when it isn't the usual one (R's "Browse[1]>" in browser()). */
     prompt: string | undefined;
-    private readonly queue: string[] = [];
+    private readonly queue: { code: string; location?: CodeLocation }[] = [];
     private client: ReplLike | undefined;
 
     constructor(
@@ -91,26 +91,30 @@ export class ConsoleSession {
     }
 
     /** Runs code now, or after what is running and queued. */
-    execute(code: string): void {
+    execute(code: string, location?: CodeLocation): void {
         if (this.status === 'idle' && this.queue.length === 0) {
-            this.run(code);
+            this.run(code, location);
         } else {
-            this.queue.push(code);
+            this.queue.push({ code, location });
             this.listener.state();
         }
     }
 
-    private run(code: string): void {
+    private run(code: string, location?: CodeLocation): void {
         this.status = 'busy';
         this.apply([{ op: 'push', item: { kind: 'input', code, ...(this.prompt ? { prompt: this.prompt } : {}) } }]);
         this.listener.state();
-        this.client?.execute(code);
+        if (location) {
+            this.client?.execute(code, location);
+        } else {
+            this.client?.execute(code);
+        }
     }
 
     private runNext(): void {
         const next = this.queue.shift();
         if (next !== undefined) {
-            this.run(next);
+            this.run(next.code, next.location);
         } else {
             this.listener.state();
         }

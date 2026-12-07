@@ -8,7 +8,7 @@ import { defaultSessionName } from '../atelier';
 import type { SessionLanguage } from '../ark/sessionRegistry';
 import { getNonce } from '../util';
 import { ConsoleSession } from './consoleSession';
-import { ReplClient, spawnRepl } from './replClient';
+import { ReplClient, spawnRepl, type CodeLocation } from './replClient';
 
 /** What the Console needs from the session manager. */
 export interface ConsoleHost {
@@ -97,13 +97,13 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
     }
 
     /** Runs code in `name`'s console, echoing it as input. */
-    async execute(name: string, code: string): Promise<void> {
+    async execute(name: string, code: string, location?: CodeLocation): Promise<void> {
         if (this.active !== name || !this.session(name).isConnected) {
             await this.attach(name, { reveal: true, focus: false });
         } else if (!this.view?.visible) {
             await this.reveal(false);
         }
-        this.session(name).execute(code);
+        this.session(name).execute(code, location);
     }
 
     /** The session is gone (stopped, or its kernel died): forget its console. */
