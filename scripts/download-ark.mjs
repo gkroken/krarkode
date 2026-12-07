@@ -75,6 +75,10 @@ function main() {
                 throw new Error(`[download-ark] ${assetName}: sha256 ${actual}, expected ${expected}`);
             }
         }
+        // Files from an earlier download would satisfy the licence check below.
+        for (const name of ['LICENSE', 'NOTICE']) {
+            rmSync(path.join(destDir, name), { force: true });
+        }
         execSync(`unzip -o "${zipPath}" -d "${destDir}"`, { stdio: 'inherit' });
         execSync(`chmod +x "${path.join(destDir, 'ark')}"`, { stdio: 'inherit' });
         // Ark is MIT: its licence and its components' notices ship with the binary.
