@@ -3,8 +3,9 @@
 VS Code extension using Ark as the R kernel.
 
 > **This is the [Atelier](https://github.com/gkroken/Atelier) fork.** What it adds
-> (a Positron-like Console and Session side bar, R's debugger, a Connections pane, Python
-> sessions, the Data Explorer for pandas and polars, Jupyter notebooks) and how to build it:
+> (a Positron-like Console and Session side bar, R's debugger, testthat in the Test
+> Explorer and package commands, a Connections pane, Python sessions, the Data Explorer
+> for pandas and polars, Jupyter notebooks) and how to build it:
 > [`atelier/README.md`](atelier/README.md). Releases (linux-x64) are on this repository's
 > releases page.
 

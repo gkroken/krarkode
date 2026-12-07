@@ -136,6 +136,73 @@
           "when": "view == krarkodeConnections && viewItem == krarkodeConnection",
           "group": "1_connection@1"
         }
+      ],
+      "editor/title": [
+        {
+          "submenu": "krarkode.package",
+          "when": "krarkode.isRPackage && resourceLangId == r",
+          "group": "navigation@90"
+        }
+      ],
+      "krarkode.package": [
+        {
+          "command": "krarkode.package.loadAll",
+          "group": "1_session@0"
+        },
+        {
+          "command": "krarkode.package.document",
+          "group": "1_session@1"
+        },
+        {
+          "command": "krarkode.package.test",
+          "group": "2_test@2"
+        },
+        {
+          "command": "krarkode.package.testFile",
+          "group": "2_test@3"
+        },
+        {
+          "command": "krarkode.package.check",
+          "group": "3_check@4"
+        },
+        {
+          "command": "krarkode.package.install",
+          "group": "4_install@5"
+        },
+        {
+          "command": "krarkode.package.build",
+          "group": "4_install@6"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "krarkode.package.loadAll",
+          "when": "krarkode.isRPackage"
+        },
+        {
+          "command": "krarkode.package.document",
+          "when": "krarkode.isRPackage"
+        },
+        {
+          "command": "krarkode.package.test",
+          "when": "krarkode.isRPackage"
+        },
+        {
+          "command": "krarkode.package.check",
+          "when": "krarkode.isRPackage"
+        },
+        {
+          "command": "krarkode.package.install",
+          "when": "krarkode.isRPackage"
+        },
+        {
+          "command": "krarkode.package.build",
+          "when": "krarkode.isRPackage"
+        },
+        {
+          "command": "krarkode.package.testFile",
+          "when": "krarkode.isRPackage"
+        }
       ]
     },
     "views": {
@@ -187,8 +254,15 @@
       "properties": {
         "krarkode.r.binaryPath": {
           "oneOf": [
-            { "type": "string" },
-            { "type": "array", "items": { "type": "string" } }
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           ],
           "default": [],
           "scope": "window",
@@ -220,10 +294,13 @@
           "scope": "window",
           "markdownDescription": "Log level for the Ark backend (sets RUST_LOG=ark=<level>). Use inherit to keep the current RUST_LOG."
         },
-"krarkode.ark.console.ui": {
+        "krarkode.ark.console.ui": {
           "type": "string",
           "default": "panel",
-          "enum": ["panel", "terminal"],
+          "enum": [
+            "panel",
+            "terminal"
+          ],
           "enumDescriptions": [
             "A Console tab in the panel, next to the Terminal, like Positron's",
             "A terminal running the sidecar's console (the command template below)"
@@ -706,6 +783,55 @@
         "command": "krarkode.help.goHome",
         "title": "Go Home",
         "category": "Help"
+      },
+      {
+        "command": "krarkode.package.loadAll",
+        "title": "Load All (pkgload::load_all)",
+        "category": "R",
+        "icon": "$(sync)",
+        "enablement": "krarkode.isRPackage"
+      },
+      {
+        "command": "krarkode.package.document",
+        "title": "Document Package (roxygen2)",
+        "category": "R",
+        "icon": "$(book)",
+        "enablement": "krarkode.isRPackage"
+      },
+      {
+        "command": "krarkode.package.test",
+        "title": "Test Package",
+        "category": "R",
+        "icon": "$(beaker)",
+        "enablement": "krarkode.isRPackage"
+      },
+      {
+        "command": "krarkode.package.check",
+        "title": "Check Package (R CMD check)",
+        "category": "R",
+        "icon": "$(checklist)",
+        "enablement": "krarkode.isRPackage"
+      },
+      {
+        "command": "krarkode.package.install",
+        "title": "Install Package and Reload",
+        "category": "R",
+        "icon": "$(desktop-download)",
+        "enablement": "krarkode.isRPackage"
+      },
+      {
+        "command": "krarkode.package.build",
+        "title": "Build Source Package (.tar.gz)",
+        "category": "R",
+        "icon": "$(package)",
+        "enablement": "krarkode.isRPackage"
+      },
+      {
+        "command": "krarkode.package.testFile",
+        "title": "Open Test File (or Its Code)",
+        "category": "R",
+        "icon": "$(go-to-file)",
+        "enablement": "krarkode.isRPackage"
       }
     ],
     "keybindings": [
@@ -760,6 +886,52 @@
         "command": "krarkode.help.showAtCursor",
         "key": "f1",
         "when": "editorTextFocus && editorLangId == r"
+      },
+      {
+        "key": "ctrl+shift+l",
+        "command": "krarkode.package.loadAll",
+        "when": "krarkode.isRPackage && (editorTextFocus || focusedView == krarkodeConsole)"
+      },
+      {
+        "key": "ctrl+shift+d",
+        "command": "krarkode.package.document",
+        "when": "krarkode.isRPackage && (editorTextFocus || focusedView == krarkodeConsole)"
+      },
+      {
+        "key": "ctrl+shift+t",
+        "command": "krarkode.package.test",
+        "when": "krarkode.isRPackage && (editorTextFocus || focusedView == krarkodeConsole)"
+      },
+      {
+        "key": "ctrl+shift+e",
+        "command": "krarkode.package.check",
+        "when": "krarkode.isRPackage && (editorTextFocus || focusedView == krarkodeConsole)"
+      },
+      {
+        "key": "ctrl+shift+b",
+        "command": "krarkode.package.install",
+        "when": "krarkode.isRPackage && (editorTextFocus || focusedView == krarkodeConsole)"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "krarkode.package",
+        "label": "R Package",
+        "icon": "$(package)"
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "krarkode-r",
+        "required": [
+          "task"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "What it does: Check, Install or Build an R package."
+          }
+        }
       }
     ]
   },

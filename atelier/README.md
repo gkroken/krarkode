@@ -157,3 +157,34 @@ pull requests. The rest is Atelier's own.
   where they happen; the choice is kept for later sessions.
 
   ![A breakpoint in an R function stops R: the stopped line, the call stack and the function's variables; a step shows as n in the Console](media/debugger.gif)
+- **testthat in the Test Explorer** (`src/testing`): a package's (or any folder's)
+  `tests/testthat/test*.R` are listed with their `test_that()`, `describe()` and `it()`
+  blocks, found without running R, with run buttons in the gutter. Tests run in an R process
+  of their own (`resources/scripts/testthat-run.R`, with a reporter of its own), with
+  the session's R, so a test can't change or stop the Console's session; the package is loaded
+  from source (pkgload, which comes with testthat), and devtools isn't needed. Any
+  single test runs alone, a nested `it()` too (testthat 3.3's `desc`). A test passes
+  or fails when it ends, not at its first expectation; a failure or error shows at its
+  line in the editor, with the backtrace; skips and warnings and what tests print go
+  to Test Results. A test named by an expression (`test_that(paste0(...))`) is added
+  when it runs. Without testthat, the run offers to install it.
+
+  ![testthat in the Test Explorer: passed, failed, errored and skipped tests, nested describe() and it(), and the failures at their lines in the test file](media/testthat.png)
+
+- **Package commands** (`src/package`), with RStudio's keys, in an **R Package** menu
+  on an R file's title bar and in the palette, for files in a package (a DESCRIPTION
+  with a Package field, at or above the file): Load All (Ctrl+Shift+L,
+  `pkgload::load_all()` in the Console), Document (Ctrl+Shift+D, roxygen2), Test
+  Package (Ctrl+Shift+T: the Test Explorer runs all), Check (Ctrl+Shift+E), Install
+  and Reload (Ctrl+Shift+B), Build, and Open Test File (from `R/x.R` to
+  `tests/testthat/test-x.R` and back, making it, and setting testthat up, if it isn't
+  there). Check runs `R CMD build` and `R CMD check` in a terminal (roxygen2 first,
+  with devtools::check()'s settings) and puts each NOTE, WARNING and ERROR in Problems,
+  at the file and line it names, a "no visible binding" note at the function's
+  definition. Install runs `R CMD INSTALL`, then reloads the package in the running
+  session, as devtools::install() does, so the session's objects stay. Neither needs
+  devtools. A command that needs a package R doesn't have (pkgload, roxygen2) offers to
+  install it. In a browser, Ctrl+Shift+T reopens a closed tab instead; the menu, the
+  palette or VS Code's Ctrl+; A run the tests.
+
+  ![R CMD check's note in Problems, at the function it is about](media/package-check.png)

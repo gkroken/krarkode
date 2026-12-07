@@ -13,6 +13,8 @@ import { VariablesService } from './variables/variablesService';
 import { ConnectionsService } from './connections/connectionsService';
 import { registerConnectionsView } from './connections/connectionsTree';
 import { registerDebugger } from './debug/debugSetup';
+import { PackageCommands } from './package/packageCommands';
+import { RTestController } from './testing/testController';
 import { VariablesManager } from './variables/variablesManager';
 import { DataExplorerManager } from './dataExplorer/dataExplorerManager';
 import * as util from './util';
@@ -212,6 +214,22 @@ export function activate(context: vscode.ExtensionContext): void {
     // Code from a file with breakpoints waits until Ark has them (the first run starts R).
     codeExecutor.setBeforeRun((location) => rDebugger.bridge.whenReady(vscode.Uri.parse(location.uri).fsPath));
     codeExecutor.registerCommands(context);
+
+    // testthat in the Test Explorer, and the package commands (Load All, Document, Test,
+    // Check, Install, Build), with the active R session's R.
+    const rForTools = async () =>
+        (await sessionRegistry.getActiveRSessionValidated())?.rBinaryPath ?? (await util.getRBinaryPath());
+    const runInConsole = (code: string) => void codeExecutor?.runCode(code);
+    const tests = new RTestController({ rBinary: rForTools, runInConsole });
+    context.subscriptions.push(
+        tests,
+        new PackageCommands({
+            rBinary: rForTools,
+            runInConsole,
+            hasRSession: async () => (await sessionRegistry.getActiveRSessionValidated()) !== undefined,
+            runTests: (root) => tests.runAll(root),
+        }),
+    );
 
     // The Console panel tab (src/console): one view for all sessions.
     const consoleView = new ConsoleView(context, sessionManager.consoleHost());
