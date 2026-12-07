@@ -9,7 +9,7 @@ use zeromq::{DealerSocket, Socket as ZmqSocket, SocketOptions};
 
 use runtimelib::{
     CommId, CommOpen, Connection, ConnectionInfo, ExecutionState, JupyterMessage,
-    JupyterMessageContent,
+    JupyterMessageContent, KernelInfoRequest,
 };
 
 use crate::types::{
@@ -45,6 +45,44 @@ pub(crate) async fn send_comm_open(
         .send(message)
         .await
         .context("Failed to send comm_open")
+}
+
+/// Sends kernel_info_request and waits for its reply. Ark answers only once R has
+/// started (Jupyter frontends wait for this reply before anything else); a comm_open it
+/// gets before then can crash it (Ark 0.1.242 panics in `Console::on_main_thread` on a
+/// help comm opened that early). A reply that doesn't parse still counts: Ark's
+/// kernel_info_reply may lack fields runtimelib expects.
+pub(crate) async fn wait_for_kernel_info(
+    shell: &mut runtimelib::ClientShellConnection,
+    timeout: Duration,
+) -> Result<()> {
+    let message = JupyterMessage::new(KernelInfoRequest {}, None);
+    let msg_id = message.header.msg_id.clone();
+    shell
+        .send(message)
+        .await
+        .context("Failed to send kernel_info_request")?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or(Duration::from_millis(0));
+        if remaining.is_zero() {
+            return Err(anyhow!("Timed out waiting for kernel response"));
+        }
+        match tokio::time::timeout(remaining, shell.read()).await {
+            Ok(Ok(msg)) => {
+                if msg.parent_header.as_ref().map(|h| h.msg_id.as_str()) == Some(&msg_id) {
+                    return Ok(());
+                }
+            }
+            Ok(Err(e)) => {
+                debug!(error = %e, "Sidecar: ignoring shell read error");
+                return Ok(());
+            }
+            Err(_) => return Err(anyhow!("Timed out waiting for kernel response")),
+        }
+    }
 }
 
 pub(crate) async fn send_help_comm_open(

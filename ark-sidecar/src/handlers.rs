@@ -1,7 +1,7 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use uuid::Uuid;
 
@@ -9,7 +9,7 @@ use tracing::{debug, error, info, warn};
 
 use runtimelib::{
     create_client_iopub_connection, CommClose, CommId, CommInfoRequest, CommMsg, CommOpen,
-    ExecuteRequest, ExecutionState, JupyterMessage, JupyterMessageContent, KernelInfoRequest,
+    ExecuteRequest, ExecutionState, JupyterMessage, JupyterMessageContent,
 };
 
 use crate::heartbeat::{spawn_heartbeat_monitor, stop_heartbeat_monitor};
@@ -17,6 +17,7 @@ use crate::heartbeat::{spawn_heartbeat_monitor, stop_heartbeat_monitor};
 use crate::connection::{
     create_shell_connection, send_comm_open, send_data_explorer_comm_open, send_help_comm_open,
     send_ui_comm_open, send_variables_comm_open, wait_for_comm_port, wait_for_iopub_idle,
+    wait_for_kernel_info,
 };
 use crate::logging::LogReloadHandle;
 use crate::protocol::{emit_event, SidecarEvent};
@@ -26,6 +27,8 @@ use crate::types::{
 };
 
 const LOG_RELOAD_COMMAND: &str = "reload_log_level";
+/// How long a starting R may take before the sidecar opens its comms anyway.
+const KERNEL_READY_TIMEOUT_SECS: u64 = 60;
 
 pub(crate) async fn run_lsp(
     connection: &runtimelib::ConnectionInfo,
@@ -98,6 +101,11 @@ pub(crate) async fn run_plot_watcher(
     let mut shell = create_shell_connection(connection, session_id)
         .await
         .context("Failed to connect shell")?;
+
+    // Only once R has started: Ark can crash on a comm opened before (wait_for_kernel_info).
+    if let Err(err) = wait_for_kernel_info(&mut shell, Duration::from_secs(KERNEL_READY_TIMEOUT_SECS)).await {
+        warn!(error = %err, "Sidecar: no kernel_info reply; opening comms anyway");
+    }
 
     // Open the help comm so Ark can serve help pages
     let help_comm_id = Uuid::new_v4().to_string();
@@ -445,46 +453,8 @@ pub(crate) async fn run_check(
         .await
         .context("Failed to connect shell")?;
 
-    // Send kernel_info_request. If successful, the kernel is alive.
-    // Note: Ark's kernel_info_reply may be missing fields expected by runtimelib,
-    // causing deserialization errors. We handle this gracefully.
-    let request = KernelInfoRequest {};
-    let message = JupyterMessage::new(request, None);
-    let msg_id = message.header.msg_id.clone();
-    shell
-        .send(message)
-        .await
-        .context("Failed to send kernel_info_request")?;
-
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .unwrap_or(Duration::from_millis(0));
-        if remaining.is_zero() {
-            return Err(anyhow!("Timed out waiting for kernel response"));
-        }
-
-        match tokio::time::timeout(remaining, shell.read()).await {
-            Ok(Ok(msg)) => {
-                // Check if this is a response to our request
-                if msg.parent_header.as_ref().map(|h| h.msg_id.as_str()) == Some(&msg_id) {
-                    // We got a reply! Consider the kernel alive.
-                    break;
-                }
-                // Otherwise, keep waiting for our reply
-            }
-            Ok(Err(e)) => {
-                // Deserialization error (e.g., missing fields in kernel_info_reply).
-                // This is expected with Ark. If we got this far, the kernel is alive.
-                debug!(error = %e, "Sidecar: ignoring shell read error");
-                break;
-            }
-            Err(_) => {
-                return Err(anyhow!("Timed out waiting for kernel response"));
-            }
-        }
-    }
+    // A reply to kernel_info_request: the kernel is alive.
+    wait_for_kernel_info(&mut shell, Duration::from_millis(timeout_ms)).await?;
 
     emit_event(SidecarEvent::Alive);
     Ok(())

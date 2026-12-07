@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use crate::connection::{
     create_control_connection, create_shell_connection, send_comm_open, wait_for_comm_port,
+    wait_for_kernel_info,
 };
 use crate::lsp_client::LspClient;
 use kernel_loop::{run_kernel_loop, ConsoleRequest};
@@ -259,6 +260,10 @@ async fn init_lsp(
     let mut shell = create_shell_connection(connection_info, session_id)
         .await
         .context("Failed to connect shell for LSP init")?;
+    // Not before R has started: Ark can crash on a comm opened earlier.
+    if let Err(err) = wait_for_kernel_info(&mut shell, Duration::from_secs(60)).await {
+        warn!(error = %err, "Console: no kernel_info reply; opening the LSP comm anyway");
+    }
 
     // Send comm_open for LSP target
     let comm_id = Uuid::new_v4().to_string();
