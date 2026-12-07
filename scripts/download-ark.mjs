@@ -6,7 +6,7 @@
 
 import { execSync } from 'child_process';
 import { createHash } from 'crypto';
-import { mkdirSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import path from 'path';
 import os from 'os';
 
@@ -77,6 +77,12 @@ function main() {
         }
         execSync(`unzip -o "${zipPath}" -d "${destDir}"`, { stdio: 'inherit' });
         execSync(`chmod +x "${path.join(destDir, 'ark')}"`, { stdio: 'inherit' });
+        // Ark is MIT: its licence and its components' notices ship with the binary.
+        for (const name of ['LICENSE', 'NOTICE']) {
+            if (!existsSync(path.join(destDir, name))) {
+                throw new Error(`[download-ark] ${assetName} has no ${name}; it must ship next to ark`);
+            }
+        }
 
         console.log(`[download-ark] Staged at ${destDir}/`);
     } finally {
