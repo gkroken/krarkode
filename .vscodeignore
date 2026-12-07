@@ -73,3 +73,12 @@ Thumbs.db
 atelier/**
 resources/python/test_*.py
 **/__pycache__/**
+
+# Atelier fork: development files the extension doesn't use (THIRD_PARTY_NOTICES.txt
+# and LICENSE do ship)
+CLAUDE.md
+README.cn.md
+vite*.config.ts
+vitest.config.mts
+pnpm-workspace.yaml
+krarkode-*/**

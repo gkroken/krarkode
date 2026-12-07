@@ -1,0 +1,147 @@
+// Writes THIRD_PARTY_NOTICES.txt: the licences of the open source code that ships inside
+// the .vsix besides krarkode's own (LICENSE) and Ark's (resources/binaries/<target>/
+// LICENSE and NOTICE, from Ark's release): the Rust crates compiled into
+// vscode-r-ark-sidecar, and the npm packages bundled into dist/.
+//   node scripts/third-party-notices.mjs           # (re)write the file
+//   node scripts/third-party-notices.mjs --check   # fail if it is out of date
+// Run it in the build container (scripts/atelier-run.sh): it needs cargo and pnpm.
+import { execFileSync } from 'child_process';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import path from 'path';
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const OUT = path.join(ROOT, 'THIRD_PARTY_NOTICES.txt');
+const RUST_TARGET = 'x86_64-unknown-linux-musl'; // stage-sidecar.mjs, linux-x64
+const LICENSE_FILE = /^(licen[cs]e|copying|notice|unlicense)([-._].*)?$/i;
+
+function run(cmd, args) {
+    return execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+}
+
+function licenseTexts(dir) {
+    if (!existsSync(dir)) {
+        return [];
+    }
+    return readdirSync(dir)
+        .filter((f) => LICENSE_FILE.test(f) && statSync(path.join(dir, f)).isFile())
+        .sort()
+        .map((f) => readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n').trim());
+}
+
+// The crates linked into the sidecar: normal dependencies only (no dev or build ones),
+// for the target it is built for.
+function rustPackages() {
+    const meta = JSON.parse(
+        run('cargo', [
+            'metadata', '--format-version', '1', '--locked',
+            '--manifest-path', 'ark-sidecar/Cargo.toml', '--filter-platform', RUST_TARGET,
+        ]),
+    );
+    const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
+    const byId = new Map(meta.packages.map((p) => [p.id, p]));
+    const seen = new Set();
+    const queue = [meta.resolve.root];
+    while (queue.length) {
+        const id = queue.pop();
+        if (seen.has(id)) {
+            continue;
+        }
+        seen.add(id);
+        for (const dep of nodes.get(id)?.deps ?? []) {
+            if (dep.dep_kinds.some((k) => k.kind === null)) {
+                queue.push(dep.pkg);
+            }
+        }
+    }
+    seen.delete(meta.resolve.root);
+    return [...seen].map((id) => {
+        const p = byId.get(id);
+        return {
+            kind: 'crate',
+            name: p.name,
+            version: p.version,
+            license: p.license ?? (p.license_file ? 'see its licence file' : 'not stated'),
+            url: p.repository ?? '',
+            texts: licenseTexts(path.dirname(p.manifest_path)),
+        };
+    });
+}
+
+// The packages bundled into dist/: package.json's dependencies and theirs.
+function npmPackages() {
+    const tree = JSON.parse(run('pnpm', ['list', '--prod', '--json', '--depth', 'Infinity']));
+    const found = new Map();
+    const walk = (deps) => {
+        for (const [name, d] of Object.entries(deps ?? {})) {
+            const key = `${name}@${d.version}`;
+            if (found.has(key) || !d.path) {
+                continue;
+            }
+            const pkg = JSON.parse(readFileSync(path.join(d.path, 'package.json'), 'utf8'));
+            const license = typeof pkg.license === 'string' ? pkg.license : pkg.license?.type;
+            const repo = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
+            found.set(key, {
+                kind: 'npm package',
+                name,
+                version: d.version,
+                license: license ?? 'not stated',
+                url: repo ?? pkg.homepage ?? '',
+                texts: licenseTexts(d.path),
+            });
+            walk(d.dependencies);
+        }
+    };
+    for (const project of tree) {
+        walk(project.dependencies);
+    }
+    return [...found.values()];
+}
+
+function render(packages) {
+    packages.sort((a, b) => `${a.kind} ${a.name} ${a.version}`.localeCompare(`${b.kind} ${b.name} ${b.version}`));
+    // Each distinct licence text once, with the packages it covers.
+    const groups = new Map();
+    const bare = [];
+    for (const p of packages) {
+        if (p.texts.length === 0) {
+            bare.push(p);
+            continue;
+        }
+        const text = p.texts.join('\n\n-----\n\n');
+        if (!groups.has(text)) {
+            groups.set(text, []);
+        }
+        groups.get(text).push(p);
+    }
+    const label = (p) => `  ${p.name} ${p.version} (${p.kind}, ${p.license})${p.url ? ` ${p.url}` : ''}`;
+    const out = [
+        'Third-party notices for krarkode (Atelier fork)',
+        '',
+        'The vscode-r-ark-sidecar binary and the bundled JavaScript in dist/ include the',
+        'open source software listed below, under the licences that follow. The Ark R',
+        "kernel's own licence and notices are in resources/binaries/<target>/LICENSE and",
+        'NOTICE. Generated by scripts/third-party-notices.mjs; do not edit by hand.',
+        '',
+    ];
+    for (const [text, ps] of groups) {
+        out.push('='.repeat(78), '', ...ps.map(label), '', text, '');
+    }
+    if (bare.length) {
+        out.push('='.repeat(78), '', 'Packages that ship no licence file (licence as they declare it):', '');
+        out.push(...bare.map(label), '');
+    }
+    return out.join('\n');
+}
+
+const text = render([...rustPackages(), ...npmPackages()]);
+if (process.argv.includes('--check')) {
+    const current = existsSync(OUT) ? readFileSync(OUT, 'utf8') : '';
+    if (current !== text) {
+        console.error('THIRD_PARTY_NOTICES.txt is out of date: run node scripts/third-party-notices.mjs');
+        process.exit(1);
+    }
+    console.log('THIRD_PARTY_NOTICES.txt is up to date');
+} else {
+    writeFileSync(OUT, text);
+    console.log(`Wrote ${path.relative(ROOT, OUT)}`);
+}

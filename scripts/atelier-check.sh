@@ -18,5 +18,6 @@ step typecheck run pnpm typecheck
 step pixi run pixi install
 step unit run pnpm test:unit
 step cargo-test run cargo test --manifest-path ark-sidecar/Cargo.toml
+step notices run node scripts/third-party-notices.mjs --check
 step python-test run env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s resources/python -p "test_*.py"
-echo "check: ok — lint, typecheck, unit ($(sed 's/\x1b\[[0-9;]*m//g' .logs/check-unit.log | grep -aoE 'Tests +[0-9]+ passed' | tail -1)), cargo test, python test"
+echo "check: ok — lint, typecheck, unit ($(sed 's/\x1b\[[0-9;]*m//g' .logs/check-unit.log | grep -aoE 'Tests +[0-9]+ passed' | tail -1)), cargo test, python test, notices"
