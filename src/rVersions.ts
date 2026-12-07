@@ -154,6 +154,20 @@ export function preferredInstall(
     return { install: installs[0], why: 'default' };
 }
 
+/**
+ * The order R candidates are offered, and the first is the default: the setting, pixi,
+ * PATH (as given), then the other installs (/opt/R, conda, ...) newest first. PATH's R
+ * comes before the others: on a server it is the default the admins set
+ * (krarkode-f2ac7a8-F1).
+ */
+export function orderCandidates<T extends { source: string; version?: string }>(candidates: T[]): T[] {
+    const rank = (c: T) => ({ setting: 0, pixi: 1, path: 2 } as Record<string, number>)[c.source] ?? 3;
+    return candidates
+        .map((c, i) => ({ c, i }))
+        .sort((a, b) => rank(a.c) - rank(b.c) || (rank(a.c) === 3 ? compareVersionsDesc(a.c.version ?? '0', b.c.version ?? '0') : 0) || a.i - b.i)
+        .map((x) => x.c);
+}
+
 export function compareVersionsDesc(a: string, b: string): number {
     const pa = a.split(/[.-]/).map((x) => Number(x));
     const pb = b.split(/[.-]/).map((x) => Number(x));

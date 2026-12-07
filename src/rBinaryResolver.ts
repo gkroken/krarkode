@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import { getRfromEnvPath, isExecutableFile, getConfiguredRBinaryPaths, resolvePixiManifestPath } from './util';
 import { resolvePixiEnvironments } from './pixi/pixiResolver';
 import { getLogger, LogCategory } from './logging/logger';
-import { compareVersionsDesc, describeInstall, wellKnownRBinaries } from './rVersions';
+import { describeInstall, orderCandidates, wellKnownRBinaries } from './rVersions';
 
 /**
  * A candidate R binary from one of the supported sources.
@@ -194,10 +194,7 @@ async function collectRBinaryCandidatesUncached(): Promise<RBinaryCandidate[]> {
             detail: c.source === 'setting' ? `${c.rBinaryPath} (krarkode.r.binaryPath)` : c.rBinaryPath,
         });
     }
-    const result = [...byHome.values(), ...unknown];
-    // The setting and pixi first, as chosen; the rest newest first.
-    const rank = (c: RBinaryCandidate) => (c.source === 'setting' ? 0 : c.source === 'pixi' ? 1 : 2);
-    result.sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? compareVersionsDesc(a.version ?? '0', b.version ?? '0') : 0));
+    const result = orderCandidates([...byHome.values(), ...unknown]);
 
     log.debug('runtime', LogCategory.RBinary, `Total R binary candidates: ${result.length}`);
     return result;

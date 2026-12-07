@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { compareVersionsDesc, distinctInstalls, preferredInstall, renvRVersion, rHomeOf, RInstall, rVersionAt } from '../rVersions';
+import { compareVersionsDesc, distinctInstalls, orderCandidates, preferredInstall, renvRVersion, rHomeOf, RInstall, rVersionAt } from '../rVersions';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'krk-rv-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -46,6 +46,20 @@ describe('R installs', () => {
     test('versions sort newest first', () => {
         expect(['4.3.3', '4.10.0', '4.4.2'].sort(compareVersionsDesc)).toEqual(['4.10.0', '4.4.2', '4.3.3']);
     });
+});
+
+test("PATH's R comes before newer Rs elsewhere; the setting and pixi before it (krarkode-f2ac7a8-F1)", () => {
+    const order = orderCandidates([
+        { source: 'conda', version: '4.5.4' },
+        { source: 'system', version: '4.3.3' },
+        { source: 'path', version: '4.5.3' },
+        { source: 'system', version: '4.4.3' },
+        { source: 'pixi', version: '4.2.0' },
+        { source: 'setting', version: '4.1.0' },
+    ]);
+    expect(order.map((c) => `${c.source} ${c.version}`)).toEqual([
+        'setting 4.1.0', 'pixi 4.2.0', 'path 4.5.3', 'conda 4.5.4', 'system 4.4.3', 'system 4.3.3',
+    ]);
 });
 
 describe('preferredInstall', () => {
