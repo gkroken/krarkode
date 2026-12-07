@@ -25,6 +25,11 @@ export interface RPackage {
     roxygen: boolean;
 }
 
+/** A valid R package name: letters, digits and dots, starting with a letter, not ending in a dot. */
+export function isPackageName(name: string): boolean {
+    return /^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$/.test(name);
+}
+
 /** The package whose DESCRIPTION is in dir, if it is one (a Package field). */
 export function packageAt(dir: string): RPackage | undefined {
     let text: string;
@@ -34,7 +39,8 @@ export function packageAt(dir: string): RPackage | undefined {
         return undefined;
     }
     const fields = parseDescription(text);
-    if (!fields.Package) {
+    // R's rule for a package name; the name goes into R code (library()) and paths.
+    if (!fields.Package || !isPackageName(fields.Package)) {
         return undefined;
     }
     return { root: dir, name: fields.Package, roxygen: 'RoxygenNote' in fields || /roxygen/i.test(fields.Roxygen ?? '') };

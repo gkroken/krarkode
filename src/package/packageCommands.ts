@@ -83,7 +83,7 @@ export class PackageCommands implements vscode.Disposable {
         const pkg = this.package() ?? this.current;
         if (!pkg) {
             void vscode.window.showInformationMessage(
-                'Not in an R package: these commands work in a folder with a DESCRIPTION file that names a Package.',
+                'Not in an R package: these commands work in a folder with a DESCRIPTION file whose Package field is a valid package name.',
             );
             return;
         }

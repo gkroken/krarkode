@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { checkStatus, definitionLine, parseCheckLog } from '../checkLog';
-import { parseDescription, withTestthat } from '../rPackage';
+import { isPackageName, parseDescription, withTestthat } from '../rPackage';
 
 const LOG = `* using log directory ‘/tmp/x/shopcalc.Rcheck’
 * using R version 4.5.3 (2026-03-11)
@@ -78,4 +78,9 @@ describe('withTestthat', () => {
         const d = 'Package: a\nSuggests: testthat (>= 3.0.0)\nConfig/testthat/edition: 3\n';
         expect(withTestthat(d)).toEqual({ text: d, changed: [] });
     });
+});
+
+test("package names follow R's rule (they go into R code)", () => {
+    expect(['shopcalc', 'data.table', 'R6', 'x1'].every(isPackageName)).toBe(true);
+    expect(['a', '1pkg', 'pkg.', 'my-pkg', 'x); system("id")', ''].some(isPackageName)).toBe(false);
 });
