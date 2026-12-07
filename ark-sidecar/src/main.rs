@@ -92,11 +92,12 @@ fn run(cli: crate::types::Cli, log_handle: crate::logging::LogReloadHandle) -> R
                 code,
                 code_base64,
                 wait_for_idle,
+                silent,
                 timeout_ms,
                 ..
             } => {
                 let code = decode_code(&code, code_base64)?;
-                run_execute_request(&connection, &session_id, &code, timeout_ms, wait_for_idle)
+                run_execute_request(&connection, &session_id, &code, timeout_ms, wait_for_idle, silent)
                     .await?;
             }
             Command::WatchPlot { timeout_ms, .. } => {

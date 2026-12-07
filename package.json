@@ -2,7 +2,7 @@
   "name": "krarkode-atelier",
   "displayName": "krarkode (Atelier fork)",
   "description": "Ark-focused VS Code extension (Atelier's fork of TTTPOB/krarkode)",
-  "version": "0.5.12",
+  "version": "0.6.0",
   "license": "MIT",
   "author": "TTTPOB",
   "publisher": "gkroken",
@@ -103,6 +103,11 @@
           "command": "krarkode.connections.refresh",
           "when": "view == krarkodeConnections",
           "group": "navigation"
+        },
+        {
+          "command": "krarkode.jobs.clearFinished",
+          "when": "view == krarkodeJobs",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
@@ -135,6 +140,31 @@
           "command": "krarkode.connections.disconnect",
           "when": "view == krarkodeConnections && viewItem == krarkodeConnection",
           "group": "1_connection@1"
+        },
+        {
+          "command": "krarkode.jobs.stop",
+          "when": "view == krarkodeJobs && viewItem =~ /stoppable/",
+          "group": "inline"
+        },
+        {
+          "command": "krarkode.jobs.remove",
+          "when": "view == krarkodeJobs && viewItem =~ /finished/",
+          "group": "inline"
+        },
+        {
+          "command": "krarkode.jobs.show",
+          "when": "view == krarkodeJobs",
+          "group": "1_job@1"
+        },
+        {
+          "command": "krarkode.jobs.stop",
+          "when": "view == krarkodeJobs && viewItem =~ /stoppable/",
+          "group": "1_job@2"
+        },
+        {
+          "command": "krarkode.jobs.remove",
+          "when": "view == krarkodeJobs && viewItem =~ /finished/",
+          "group": "1_job@3"
         }
       ],
       "editor/title": [
@@ -202,6 +232,40 @@
         {
           "command": "krarkode.package.testFile",
           "when": "krarkode.isRPackage"
+        },
+        {
+          "command": "krarkode.jobs.sourceActive",
+          "when": "editorLangId == r"
+        },
+        {
+          "command": "krarkode.jobs.show",
+          "when": "false"
+        },
+        {
+          "command": "krarkode.jobs.stop",
+          "when": "false"
+        },
+        {
+          "command": "krarkode.jobs.remove",
+          "when": "false"
+        },
+        {
+          "command": "krarkode.jobs.clearFinished",
+          "when": "krarkode.jobs.any"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "krarkode.jobs.sourceActive",
+          "when": "resourceLangId == r && resourceScheme == file",
+          "group": "navigation@9"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "krarkode.jobs.sourceActive",
+          "when": "resourceExtname =~ /^\\.[rR]$/",
+          "group": "krarkode@1"
         }
       ]
     },
@@ -229,6 +293,13 @@
           "name": "Connections",
           "icon": "$(database)",
           "when": "krarkode.connections.any"
+        },
+        {
+          "id": "krarkodeJobs",
+          "initialSize": 1,
+          "name": "Background Jobs",
+          "icon": "$(run-all)",
+          "when": "krarkode.jobs.any"
         },
         {
           "id": "krarkodePlots",
@@ -837,6 +908,36 @@
         "command": "krarkode.selectRVersion",
         "title": "Select R Version",
         "category": "R"
+      },
+      {
+        "command": "krarkode.jobs.sourceActive",
+        "title": "Source as Background Job",
+        "category": "R",
+        "icon": "$(run-all)"
+      },
+      {
+        "command": "krarkode.jobs.show",
+        "title": "Show Output",
+        "category": "R",
+        "icon": "$(output)"
+      },
+      {
+        "command": "krarkode.jobs.stop",
+        "title": "Stop Job",
+        "category": "R",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "krarkode.jobs.remove",
+        "title": "Remove Job",
+        "category": "R",
+        "icon": "$(close)"
+      },
+      {
+        "command": "krarkode.jobs.clearFinished",
+        "title": "Clear Finished Jobs",
+        "category": "R",
+        "icon": "$(clear-all)"
       }
     ],
     "keybindings": [

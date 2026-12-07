@@ -189,6 +189,21 @@ pull requests. The rest is Atelier's own.
 
   ![R CMD check's note in Problems, at the function it is about](media/package-check.png)
 
+- **Background jobs** (`src/jobs`, `resources/scripts/jobs.R`, `job-run.R`), like
+  RStudio's: "R: Source as Background Job" (the editor's run menu, the Explorer's menu
+  on an .R file) runs a script in an R of its own, the session's R, in the script's
+  folder, its code echoed with its output. It can start with a copy of the Console's
+  global environment and copy its objects back when it succeeds; both copies run in the
+  session without showing in the Console (`ark-sidecar execute --silent`). Jobs are
+  listed in a Background Jobs view in the Session side bar (running, succeeded, failed,
+  stopped, with their time); each one's output opens in a terminal of its own, live,
+  with R's colours, and Stop (or Ctrl+C in its terminal) stops it. rstudioapi's job
+  functions work too: `jobRunScript()`, and `jobAdd()`, `jobSetProgress()`,
+  `jobSetStatus()`, `jobAddOutput()` and the rest, which packages report their work
+  through, with a percentage and a status line. A script job keeps its output and
+  result in files in the workspace's storage, so it keeps running, and is listed again,
+  when the window reloads.
+
 - **Several R versions** (`src/rVersions.ts`): krarkode finds every R, not only the
   setting's, pixi's and PATH's: `/opt/R/<version>` (rig, and where Posit Workbench
   admins put R versions), `/usr/lib/R`, `/usr/local/lib/R` and conda environments in the

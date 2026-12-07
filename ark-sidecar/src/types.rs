@@ -41,6 +41,11 @@ pub(crate) enum Command {
         #[arg(long, default_value_t = false)]
         code_base64: bool,
 
+        /// Silent (Jupyter's silent, no history): nothing shows in the console, and the
+        /// prompt isn't counted (background jobs copying objects in and out)
+        #[arg(long, default_value_t = false)]
+        silent: bool,
+
         /// Wait for kernel to return to idle
         #[arg(long, default_value_t = false)]
         wait_for_idle: bool,

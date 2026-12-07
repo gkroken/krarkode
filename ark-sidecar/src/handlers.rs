@@ -60,6 +60,7 @@ pub(crate) async fn run_execute_request(
     code: &str,
     timeout_ms: u64,
     wait_for_idle: bool,
+    silent: bool,
 ) -> Result<()> {
     info!(mode = "execute", "Sidecar: starting mode");
     let mut iopub = create_client_iopub_connection(connection, "", session_id)
@@ -73,10 +74,14 @@ pub(crate) async fn run_execute_request(
     // resend the welcome message, and waiting for it can cause us to drop
     // other messages or timeout unnecessarily.
 
-    let execute_request = ExecuteRequest::new(code.to_string());
+    let mut execute_request = ExecuteRequest::new(code.to_string());
+    if silent {
+        execute_request.silent = true;
+        execute_request.store_history = false;
+    }
     let message = JupyterMessage::new(execute_request, None);
     let msg_id = message.header.msg_id.clone();
-    debug!(code_len = code.len(), "Sidecar: sending execute_request");
+    debug!(code_len = code.len(), silent, "Sidecar: sending execute_request");
     shell
         .send(message)
         .await

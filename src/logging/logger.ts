@@ -18,6 +18,7 @@ export enum LogCategory {
     Debug = 'debug',
     Testing = 'testing',
     Package = 'package',
+    Jobs = 'jobs',
     Exec = 'exec',
     Html = 'html',
     PlotComm = 'plot-comm',

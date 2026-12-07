@@ -14,6 +14,11 @@ import { ConnectionsService } from './connections/connectionsService';
 import { registerConnectionsView } from './connections/connectionsTree';
 import { registerDebugger } from './debug/debugSetup';
 import { PackageCommands } from './package/packageCommands';
+import * as path from 'path';
+import { JobsService } from './jobs/jobsService';
+import type { JobSession } from './jobs/jobsService';
+import { registerJobs, runSilently } from './jobs/jobsView';
+import type { JobsViewHost } from './jobs/jobsView';
 import { RTestController } from './testing/testController';
 import { VariablesManager } from './variables/variablesManager';
 import { DataExplorerManager } from './dataExplorer/dataExplorerManager';
@@ -230,6 +235,51 @@ export function activate(context: vscode.ExtensionContext): void {
             runTests: (root) => tests.runAll(root),
         }),
     );
+
+    // Background jobs (src/jobs): R scripts in an R of their own, and the jobs R code
+    // reports through rstudioapi's job functions, in the Session side bar.
+    const jobsLog = getLogger().createChannel('runtime', LogCategory.Jobs);
+    const jobSessions = async (): Promise<JobSession[]> =>
+        (await sessionRegistry.loadRegistryValidated())
+            .filter((e) => (e.language ?? 'r') === 'r')
+            .map((e) => ({ name: e.name, dir: path.dirname(e.connectionFilePath), rBinary: e.rBinaryPath }));
+    const jobsViewHost: JobsViewHost = {
+        sessions: jobSessions,
+        activeSession: async () => {
+            const active = await sessionRegistry.getActiveRSessionValidated();
+            return active ? (await jobSessions()).find((s) => s.name === active.name) : undefined;
+        },
+        rBinary: rForTools,
+        sidecarPath: () => util.resolveSidecarPath(),
+        sidecarEnv: () => ({ ...process.env }),
+        log: (message) => jobsLog.appendLine(message),
+    };
+    const jobs = new JobsService({
+        storageDir: () => (context.storageUri ?? context.globalStorageUri).fsPath,
+        sessions: jobSessions,
+        runSilently: async (session, code) => {
+            const s = (await jobSessions()).find((x) => x.name === session);
+            if (!s) {
+                throw new Error(`no session "${session}"`);
+            }
+            await runSilently(jobsViewHost, path.join(s.dir, 'connection.json'), code);
+        },
+        runnerScript: context.asAbsolutePath('resources/scripts/job-run.R'),
+        log: jobsViewHost.log,
+        finished: (job) => {
+            if (job.kind !== 'script') {
+                return;
+            }
+            const how = job.state === 'succeeded' ? 'succeeded' : job.state === 'failed' ? 'failed' : 'was stopped';
+            const message = `Background job "${job.name}" ${how}.`;
+            const shown = job.state === 'failed' ? vscode.window.showWarningMessage(message, 'Show Output') : vscode.window.showInformationMessage(message, 'Show Output');
+            void shown.then((pick) => pick && vscode.commands.executeCommand('krarkode.jobs.show', job.id));
+        },
+        reveal: () => void vscode.commands.executeCommand('krarkodeJobs.focus', { preserveFocus: true }),
+    });
+    registerJobs(context, jobs, jobsViewHost);
+    jobs.start();
+    context.subscriptions.push(jobs);
 
     // The Console panel tab (src/console): one view for all sessions.
     const consoleView = new ConsoleView(context, sessionManager.consoleHost());
