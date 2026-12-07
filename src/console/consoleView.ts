@@ -24,7 +24,9 @@ export interface ConsoleHost {
     /** The active session's name, if any. */
     activeName(): string | undefined;
     /** Starts a session in that language (R when not given). */
-    newSession(language?: SessionLanguage): Promise<void>;
+    newSession(language?: SessionLanguage, rBinary?: string): Promise<void>;
+    /** The R versions a new session can start, labelled ("R 4.5.3", what is running). */
+    rVersions(): Promise<Array<{ label: string; description?: string; detail?: string; rBinaryPath: string }>>;
     restart(name: string): Promise<void>;
     stop(name: string): Promise<void>;
     log(message: string): void;
@@ -331,16 +333,16 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
                 await this.attach(message.name);
                 break;
             case 'newSession': {
-                // Like Positron's: which language, when there is a choice.
-                const pick = await vscode.window.showQuickPick(
-                    [
-                        { label: 'R', language: 'r' as const },
-                        { label: 'Python', language: 'python' as const },
-                    ],
-                    { placeHolder: 'Start a new session' },
-                );
+                // Like Positron's: which language, and which R when there are several.
+                const rs = await this.host.rVersions();
+                const items: Array<vscode.QuickPickItem & { language: SessionLanguage; rBinaryPath?: string }> =
+                    rs.length > 1
+                        ? rs.map((r) => ({ label: r.label, description: r.description, detail: r.detail, language: 'r', rBinaryPath: r.rBinaryPath }))
+                        : [{ label: rs[0]?.label ?? 'R', language: 'r' }];
+                items.push({ label: 'Python', language: 'python' });
+                const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Start a new session' });
                 if (pick) {
-                    await this.host.newSession(pick.language);
+                    await this.host.newSession(pick.language, pick.rBinaryPath);
                 }
                 break;
             }

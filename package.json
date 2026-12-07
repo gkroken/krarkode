@@ -2,7 +2,7 @@
   "name": "krarkode-atelier",
   "displayName": "krarkode (Atelier fork)",
   "description": "Ark-focused VS Code extension (Atelier's fork of TTTPOB/krarkode)",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "license": "MIT",
   "author": "TTTPOB",
   "publisher": "gkroken",
@@ -832,6 +832,11 @@
         "category": "R",
         "icon": "$(go-to-file)",
         "enablement": "krarkode.isRPackage"
+      },
+      {
+        "command": "krarkode.selectRVersion",
+        "title": "Select R Version",
+        "category": "R"
       }
     ],
     "keybindings": [

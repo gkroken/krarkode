@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import { getRfromEnvPath, isExecutableFile, getConfiguredRBinaryPaths, resolvePixiManifestPath } from './util';
 import { resolvePixiEnvironments } from './pixi/pixiResolver';
 import { getLogger, LogCategory } from './logging/logger';
+import { compareVersionsDesc, describeInstall, wellKnownRBinaries } from './rVersions';
 
 /**
  * A candidate R binary from one of the supported sources.
@@ -10,8 +11,12 @@ import { getLogger, LogCategory } from './logging/logger';
 export interface RBinaryCandidate {
     label: string;
     rBinaryPath: string;
-    source: 'setting' | 'pixi' | 'path';
+    source: 'setting' | 'pixi' | 'path' | 'system' | 'conda';
     detail?: string;
+    /** "4.5.3", read from the R's Rversion.h. */
+    version?: string;
+    /** R_HOME, resolved: one candidate per R. */
+    rHome?: string;
 }
 
 // --- Cache layer ---
@@ -160,6 +165,40 @@ async function collectRBinaryCandidatesUncached(): Promise<RBinaryCandidate[]> {
         });
     }
 
-    log.debug('runtime', LogCategory.RBinary, `Total R binary candidates: ${candidates.length}`);
-    return candidates;
+    // 4. Other installs: /opt/R/<version> (rig; where Workbench admins put R versions),
+    //    the distribution's and rocker's R, conda environments in the home folder.
+    for (const p of wellKnownRBinaries()) {
+        const conda = /\/(envs)\//.test(p);
+        addCandidate({ label: conda ? 'conda' : 'Installed', rBinaryPath: p, source: conda ? 'conda' : 'system', detail: p });
+    }
+
+    // One candidate per R (PATH's R and /usr/local/lib/R/bin/R are the same R), each
+    // with its version; the first source to name an R keeps it.
+    const byHome = new Map<string, RBinaryCandidate>();
+    const unknown: RBinaryCandidate[] = [];
+    for (const c of candidates) {
+        const install = describeInstall(c.rBinaryPath);
+        if (!install) {
+            unknown.push(c);
+            continue;
+        }
+        if (byHome.has(install.rHome)) {
+            continue;
+        }
+        const where = c.source === 'pixi' ? c.label : c.source === 'conda' ? `conda: ${c.rBinaryPath.split('/envs/')[1]?.split('/')[0] ?? ''}` : '';
+        byHome.set(install.rHome, {
+            ...c,
+            version: install.version,
+            rHome: install.rHome,
+            label: `R ${install.version ?? '(version unknown)'}${where ? ` (${where})` : ''}`,
+            detail: c.source === 'setting' ? `${c.rBinaryPath} (krarkode.r.binaryPath)` : c.rBinaryPath,
+        });
+    }
+    const result = [...byHome.values(), ...unknown];
+    // The setting and pixi first, as chosen; the rest newest first.
+    const rank = (c: RBinaryCandidate) => (c.source === 'setting' ? 0 : c.source === 'pixi' ? 1 : 2);
+    result.sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? compareVersionsDesc(a.version ?? '0', b.version ?? '0') : 0));
+
+    log.debug('runtime', LogCategory.RBinary, `Total R binary candidates: ${result.length}`);
+    return result;
 }

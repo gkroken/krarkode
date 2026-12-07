@@ -7,7 +7,6 @@ import * as sessionRegistry from './sessionRegistry';
 import type { ArkConsoleDriver, ArkSessionEntry } from './sessionRegistry';
 import { getRBinaryPath } from '../util';
 import { collectRBinaryCandidates } from '../rBinaryResolver';
-import type { RBinaryCandidate } from '../rBinaryResolver';
 import { getLogger, LogCategory } from '../logging/logger';
 import { formatArkRustLog, formatSidecarRustLog, getArkLogLevel } from './arkLogLevel';
 import { buildArkAttachScript, buildArkStartupScript, rStringLiteral } from './announceScripts';
@@ -16,6 +15,8 @@ import type { ConsoleHost, ConsoleView } from '../console/consoleView';
 import { dedent, nextStatementLine, pythonStatementAt } from '../python/pythonStatement';
 import { findPythonInterpreter, hasIpykernel, installIpykernel, pythonKernelCommand, pythonStartupScript } from '../python/pythonKernel';
 import type { CodeLocation } from '../console/replClient';
+import { getExtensionContext } from '../context';
+import { describeInstall, preferredInstall, renvRVersion } from '../rVersions';
 
 type ArkKernelStatus = 'idle' | 'busy' | 'starting' | 'reconnecting' | 'unknown';
 
@@ -59,6 +60,10 @@ function renderShellTemplate(template: string, values: Record<string, string>): 
 export class ArkSessionManager {
     private readonly outputChannel = getLogger().createChannel('runtime', LogCategory.Session);
     private readonly statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    /** The R version: the active R session's, else what a new session would start; picks another. */
+    private readonly rVersionItem = vscode.window.createStatusBarItem('krarkode.rVersion', vscode.StatusBarAlignment.Right, 101);
+    /** Said once per window: which R renv.lock asked for. */
+    private toldRenv = false;
     private uiRpcSocket: Promise<string | undefined> = Promise.resolve(undefined);
     private onActiveSessionChanged?: (entry: ArkSessionEntry | undefined) => void;
     private onBeforeSessionStop?: () => void;
@@ -80,6 +85,8 @@ export class ArkSessionManager {
         this.statusBarItem.command = 'krarkode.showArkSessionMenu';
         this.updateStatusBar(undefined);
         this.statusBarItem.show();
+        this.rVersionItem.name = 'R Version';
+        this.rVersionItem.command = 'krarkode.selectRVersion';
     }
 
     registerCommands(context: vscode.ExtensionContext): void {
@@ -130,7 +137,10 @@ export class ArkSessionManager {
             vscode.commands.registerCommand('krarkode.interruptActiveArkSession', () => this.interruptActiveSession()),
             vscode.commands.registerCommand('krarkode.stopActiveArkSession', () => this.stopActiveSession()),
             vscode.commands.registerCommand('krarkode.copyArkConnectionFile', () => this.copyActiveConnectionFile()),
+            vscode.commands.registerCommand('krarkode.selectRVersion', () => this.selectRVersion()),
+            vscode.window.onDidChangeActiveTextEditor(() => void this.updateRVersionItem()),
         );
+        void this.updateRVersionItem();
     }
 
     private async openConsole(): Promise<void> {
@@ -161,6 +171,7 @@ export class ArkSessionManager {
     dispose(): void {
         this.outputChannel.dispose();
         this.statusBarItem.dispose();
+        this.rVersionItem.dispose();
         this.statusQuickPick?.dispose();
     }
 
@@ -464,6 +475,7 @@ export class ArkSessionManager {
         this.updateStatusBar(entry);
         this.updateStatusQuickPick();
         this.onActiveSessionChanged?.(entry);
+        void this.updateRVersionItem();
         if (this.usePanelConsole()) {
             void this.consoleView?.follow(entry?.name);
         }
@@ -515,8 +527,9 @@ export class ArkSessionManager {
                     this.setActiveSession(entry);
                 }
             },
-            newSession: (language) =>
-                this.createSession(undefined, undefined, 'console', undefined, language ? { language } : {}),
+            newSession: (language, rBinary) =>
+                this.createSession(undefined, rBinary, 'console', undefined, language ? { language } : {}),
+            rVersions: () => this.rVersionItems(),
             restart: (name) => this.restartSession(name),
             stop: async (name) => {
                 const entry = (await sessionRegistry.loadRegistryValidated()).find((e) => e.name === name);
@@ -843,43 +856,135 @@ export class ArkSessionManager {
      * Collect R binary candidates and present a QuickPick if multiple are available.
      * Returns the selected R binary path, or undefined if cancelled / none found.
      */
-    private async selectRBinary(): Promise<string | undefined> {
-        this.outputChannel.appendLine('Collecting R binary candidates...');
-        const candidates = await vscode.window.withProgress(
-            {
-                location: vscode.ProgressLocation.Notification,
-                title: 'Detecting R environments\u2026',
-                cancellable: false,
-            },
-            () => collectRBinaryCandidates(),
-        );
+    /** The file keeping this project's R (workspace storage: on the server, not in the browser). */
+    private chosenRFile(): string {
+        const ctx = getExtensionContext();
+        return path.join((ctx.storageUri ?? ctx.globalStorageUri).fsPath, 'r-version.json');
+    }
 
+    private chosenR(): string | undefined {
+        try {
+            const v = (JSON.parse(fs.readFileSync(this.chosenRFile(), 'utf8')) as { rBinaryPath?: unknown }).rBinaryPath;
+            return typeof v === 'string' ? v : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    private setChosenR(rBinaryPath: string): void {
+        try {
+            fs.mkdirSync(path.dirname(this.chosenRFile()), { recursive: true });
+            fs.writeFileSync(this.chosenRFile(), JSON.stringify({ rBinaryPath }));
+        } catch (err) {
+            this.outputChannel.appendLine(`Could not keep the chosen R: ${(err as Error).message}`);
+        }
+    }
+
+    private projectRenvVersion(): string | undefined {
+        const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        return folder ? renvRVersion(folder) : undefined;
+    }
+
+    /**
+     * The R a new session starts, without asking (as Positron starts its preferred R):
+     * the one chosen for this project (R: Select R Version), else the version the
+     * project's renv.lock records if it is installed, else the setting, pixi or PATH.
+     */
+    private async selectRBinary(quiet = false): Promise<string | undefined> {
+        const candidates = await collectRBinaryCandidates();
         if (candidates.length === 0) {
             void vscode.window.showErrorMessage(
                 'No R binary found. Configure krarkode.r.binaryPath, add pixi.toml with R, or ensure R is in PATH.',
             );
             return undefined;
         }
-
-        if (candidates.length === 1) {
-            this.outputChannel.appendLine(`Single R binary candidate, using directly: ${candidates[0].rBinaryPath}`);
+        const installs = candidates.flatMap((c) => (c.rHome ? [{ rBinaryPath: c.rBinaryPath, rHome: c.rHome, version: c.version }] : []));
+        const renv = this.projectRenvVersion();
+        const preferred = preferredInstall(installs, this.chosenR(), renv);
+        if (!preferred) {
             return candidates[0].rBinaryPath;
         }
+        const version = preferred.install.version ?? '';
+        if (!quiet && renv && !this.toldRenv && preferred.why !== 'chosen') {
+            this.toldRenv = true;
+            if (preferred.why === 'renv') {
+                void vscode.window.showInformationMessage(`Starting R ${version}, the version this project's renv.lock records.`);
+            } else if (version !== renv) {
+                void vscode.window.showWarningMessage(
+                    `This project's renv.lock records R ${renv}, which isn't installed here; starting R ${version}. "R: Select R Version" picks another.`,
+                );
+            }
+        }
+        this.outputChannel.appendLine(`R for a new session: ${preferred.install.rBinaryPath} (R ${version}, ${preferred.why})`);
+        return preferred.install.rBinaryPath;
+    }
 
-        // Multiple candidates: show QuickPick
-        this.outputChannel.appendLine(`${candidates.length} R binary candidates found, showing picker`);
-        const items = candidates.map((c) => ({
-            label: c.label,
-            detail: c.detail,
-            rBinaryPath: c.rBinaryPath,
-        }));
-
-        const selected = await vscode.window.showQuickPick(items, {
-            placeHolder: 'Select R binary for this session',
-            ignoreFocusOut: true,
+    /** The R versions as quick-pick items: which is running, chosen, or in renv.lock. */
+    async rVersionItems(): Promise<Array<vscode.QuickPickItem & { rBinaryPath: string }>> {
+        const candidates = await collectRBinaryCandidates();
+        const running = (await sessionRegistry.getActiveRSessionValidated())?.rBinaryPath;
+        const runningHome = running ? describeInstall(running)?.rHome : undefined;
+        const chosen = this.chosenR();
+        const renv = this.projectRenvVersion();
+        return candidates.map((c) => {
+            const notes: string[] = [];
+            if (c.rHome && c.rHome === runningHome) {
+                notes.push('running');
+            }
+            if (c.rBinaryPath === chosen) {
+                notes.push("this project's");
+            }
+            if (renv && c.version === renv) {
+                notes.push('renv.lock');
+            }
+            return { label: c.label, description: notes.join(', '), detail: c.detail, rBinaryPath: c.rBinaryPath };
         });
+    }
 
-        return selected?.rBinaryPath;
+    /**
+     * Picks the R this project uses from now on, and starts a session with it (unless
+     * the active R session already runs it), as Positron's interpreter picker does.
+     */
+    async selectRVersion(): Promise<void> {
+        const items = await this.rVersionItems();
+        if (items.length === 0) {
+            void vscode.window.showErrorMessage('No R found.');
+            return;
+        }
+        const pick = await vscode.window.showQuickPick(items, {
+            placeHolder: 'R for this project: new sessions start it',
+            matchOnDetail: true,
+        });
+        if (!pick) {
+            return;
+        }
+        this.setChosenR(pick.rBinaryPath);
+        void this.updateRVersionItem();
+        const active = await sessionRegistry.getActiveRSessionValidated();
+        const same = active?.rBinaryPath && describeInstall(active.rBinaryPath)?.rHome === describeInstall(pick.rBinaryPath)?.rHome;
+        if (!same) {
+            await this.createSession(undefined, pick.rBinaryPath, 'console');
+        }
+    }
+
+    /** The R version item: shown with R files and R sessions. */
+    private async updateRVersionItem(): Promise<void> {
+        const lang = vscode.window.activeTextEditor?.document.languageId;
+        const active = await sessionRegistry.getActiveRSessionValidated();
+        const rEditor = lang === 'r' || lang === 'rmd' || lang === 'quarto';
+        if (!rEditor && !active) {
+            this.rVersionItem.hide();
+            return;
+        }
+        const rBinary = active?.rBinaryPath ?? (await this.selectRBinary(true));
+        const version = rBinary ? describeInstall(rBinary)?.version : undefined;
+        if (!version) {
+            this.rVersionItem.hide();
+            return;
+        }
+        this.rVersionItem.text = `R ${version}`;
+        this.rVersionItem.tooltip = `${active ? `The active session runs R ${version}` : `New sessions start R ${version}`} (${rBinary}). Click to pick another R.`;
+        this.rVersionItem.show();
     }
 
     private async attachSession(): Promise<void> {

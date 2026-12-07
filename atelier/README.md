@@ -188,3 +188,16 @@ pull requests. The rest is Atelier's own.
   palette or VS Code's Ctrl+; A run the tests.
 
   ![R CMD check's note in Problems, at the function it is about](media/package-check.png)
+
+- **Several R versions** (`src/rVersions.ts`): krarkode finds every R, not only the
+  setting's, pixi's and PATH's: `/opt/R/<version>` (rig, and where Posit Workbench
+  admins put R versions), `/usr/lib/R`, `/usr/local/lib/R` and conda environments in the
+  home folder, each once (by its R home) and named by its version, read from its
+  `Rversion.h` without starting R. The status bar shows the R version: the running
+  session's, or the one a new session starts. Clicking it ("R: Select R Version") picks
+  the R this project uses, kept on the server, and starts a session on it; the Console's
+  "+" lists each R next to Python. A new session no longer asks which R: it starts the
+  project's choice, else the version the project's `renv.lock` records if it is
+  installed, else the first of the setting, pixi and PATH, and says once when
+  `renv.lock` asks for an R that isn't there. The choice is in the workspace's storage
+  in the home folder, so another browser or a resumed session starts the same R.
