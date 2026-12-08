@@ -100,10 +100,10 @@ fn run(cli: crate::types::Cli, log_handle: crate::logging::LogReloadHandle) -> R
                 run_execute_request(&connection, &session_id, &code, timeout_ms, wait_for_idle, silent)
                     .await?;
             }
-            Command::WatchPlot { timeout_ms, .. } => {
+            Command::WatchPlot { timeout_ms, variables_only, .. } => {
                 // timeout_ms is available but run_plot_watcher doesn't use it directly
                 let _ = timeout_ms;
-                run_plot_watcher(&connection, &session_id, log_handle.clone()).await?;
+                run_plot_watcher(&connection, &session_id, log_handle.clone(), variables_only).await?;
             }
             Command::Check { timeout_ms, .. } => {
                 run_check(&connection, &session_id, timeout_ms).await?;

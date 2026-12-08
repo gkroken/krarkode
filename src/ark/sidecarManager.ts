@@ -87,6 +87,8 @@ export class ArkSidecarManager implements vscode.Disposable {
     constructor(
         private readonly resolveSidecarPath: () => string,
         private readonly getTimeoutMs: () => number,
+        /** Variables and Data Explorer only (a notebook's kernel). */
+        private readonly variablesOnly = false,
     ) {
         this.disposables.push(
             vscode.workspace.onDidChangeConfiguration((event) => {
@@ -238,6 +240,9 @@ export class ArkSidecarManager implements vscode.Disposable {
         const sidecarPath = this.resolveSidecarPath();
         const timeoutMs = this.getTimeoutMs();
         const args = ['watch-plot', '--connection-file', connectionFile, '--timeout-ms', String(timeoutMs)];
+        if (this.variablesOnly) {
+            args.push('--variables-only');
+        }
         const proc = cp.spawn(sidecarPath, args, { stdio: ['pipe', 'pipe', 'pipe'], env: this.buildSidecarEnv() });
         this.proc = proc;
 

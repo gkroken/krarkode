@@ -335,6 +335,18 @@ export class JobsService {
     }
 
     private restore(): void {
+        this.adopt();
+        this.pollScriptJobs(false);
+        this.changed();
+    }
+
+    /**
+     * Lists the script jobs in the jobs folder this window doesn't know yet: after a
+     * reload, its jobs; and live, a job another extension host of this project ran. After
+     * a browser reload code-server keeps the old window's extension host for a while, and
+     * either may claim an R-requested job first (handleEvent).
+     */
+    private adopt(): void {
         let ids: string[] = [];
         try {
             ids = fs.readdirSync(this.jobsDir);
@@ -363,8 +375,6 @@ export class JobsService {
                 this.processes.set(id, spec.pid);
             }
         }
-        this.pollScriptJobs(false);
-        this.changed();
     }
 
     /** Reads what changed (every POLL_MS; tests call it directly). */
@@ -375,6 +385,7 @@ export class JobsService {
         this.polling = true;
         try {
             const before = this.snapshot();
+            this.adopt();
             this.pollScriptJobs(true);
             await this.pollSessions();
             if (this.snapshot() !== before) {
@@ -476,10 +487,15 @@ export class JobsService {
     private handleEvent(ev: JobEvent, session: JobSession): void {
         if (ev.type === 'run') {
             // Asked for before this window (a reload): started then, or removed since.
-            if ((ev.time ?? 0) < this.activatedAt - 5000 || this.jobs.has(ev.id) || fs.existsSync(path.join(this.jobsDir, ev.id))) {
+            if ((ev.time ?? 0) < this.activatedAt - 5000 || this.jobs.has(ev.id) || !ev.path || !session.rBinary) {
                 return;
             }
-            if (!ev.path || !session.rBinary) {
+            // Claimed by making its folder: one extension host runs it, never two (the
+            // others list it through adopt).
+            try {
+                fs.mkdirSync(this.jobsDir, { recursive: true });
+                fs.mkdirSync(path.join(this.jobsDir, ev.id));
+            } catch {
                 return;
             }
             this.runScript({

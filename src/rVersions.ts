@@ -196,3 +196,41 @@ function isExecutable(p: string): boolean {
         return false;
     }
 }
+
+/**
+ * Where each project's chosen R is kept: in the user's home, one entry per project
+ * folder. Not VS Code's workspace or global storage: code-server keeps those under the
+ * session's data folder, and gives a reloaded window a new workspace folder, so a
+ * choice kept there is lost on a reload or a new session.
+ */
+export function chosenRStore(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+    const base = env.XDG_DATA_HOME && path.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : path.join(home, '.local', 'share');
+    return path.join(base, 'krarkode', 'r-versions.json');
+}
+
+function readStore(file: string): Record<string, string> {
+    try {
+        const data = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            return {};
+        }
+        return Object.fromEntries(Object.entries(data).filter((e): e is [string, string] => typeof e[1] === 'string'));
+    } catch {
+        return {};
+    }
+}
+
+/** The R chosen for `folder` ('' when no folder is open), if any. */
+export function readChosenR(file: string, folder: string): string | undefined {
+    return readStore(file)[folder];
+}
+
+/** Keeps `rBinaryPath` as `folder`'s R, leaving other projects' entries as they are. */
+export function writeChosenR(file: string, folder: string, rBinaryPath: string): void {
+    const data = readStore(file);
+    data[folder] = rBinaryPath;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 1));
+    fs.renameSync(tmp, file);
+}

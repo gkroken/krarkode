@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { compareVersionsDesc, distinctInstalls, orderCandidates, preferredInstall, renvRVersion, rHomeOf, RInstall, rVersionAt } from '../rVersions';
+import { chosenRStore, compareVersionsDesc, distinctInstalls, orderCandidates, preferredInstall, readChosenR, renvRVersion, rHomeOf, RInstall, rVersionAt, writeChosenR } from '../rVersions';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'krk-rv-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -86,4 +86,27 @@ test("renvRVersion reads renv.lock's R version", () => {
     expect(renvRVersion(dir)).toBe('4.4.2');
     fs.writeFileSync(path.join(dir, 'renv.lock'), '{ not json');
     expect(renvRVersion(dir)).toBeUndefined();
+});
+
+describe('the chosen R, per project', () => {
+    test('is kept in the home, under XDG_DATA_HOME when it is set', () => {
+        expect(chosenRStore({}, '/home/u')).toBe('/home/u/.local/share/krarkode/r-versions.json');
+        expect(chosenRStore({ XDG_DATA_HOME: '/data/u' }, '/home/u')).toBe('/data/u/krarkode/r-versions.json');
+        expect(chosenRStore({ XDG_DATA_HOME: 'relative' }, '/home/u')).toBe('/home/u/.local/share/krarkode/r-versions.json');
+    });
+
+    test('one entry per project, the others kept', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'krarkode-chosen-'));
+        const file = path.join(dir, 'krarkode', 'r-versions.json');
+        expect(readChosenR(file, '/home/u/a')).toBeUndefined();
+        writeChosenR(file, '/home/u/a', '/opt/R/4.4.3/bin/R');
+        writeChosenR(file, '/home/u/b', '/usr/bin/R');
+        writeChosenR(file, '/home/u/a', '/opt/R/4.3.1/bin/R');
+        expect(readChosenR(file, '/home/u/a')).toBe('/opt/R/4.3.1/bin/R');
+        expect(readChosenR(file, '/home/u/b')).toBe('/usr/bin/R');
+        expect(readChosenR(file, '')).toBeUndefined();
+        fs.writeFileSync(file, 'not json');
+        expect(readChosenR(file, '/home/u/a')).toBeUndefined();
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
 });

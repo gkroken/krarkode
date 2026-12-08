@@ -63,6 +63,7 @@ function fakeR(): string {
         `#!/bin/sh
 echo "> x <- 1"
 echo "in $(pwd)"
+[ -n "$FAKE_COUNT" ] && echo run >> "$FAKE_COUNT"
 case "$FAKE_MODE" in
   fail) echo "Error: boom" >&2; echo failed > "$KRARKODE_JOB_RESULT"; exit 1 ;;
   sleep) sleep 30 ;;
@@ -178,5 +179,27 @@ describe('script jobs', () => {
         await service.poll();
         expect(service.jobs.get('api-1')?.status).toBe('half way');
         expect(fs.readFileSync(path.join(sessionDir, 'jobs', 'run-1.state'), 'utf8')).toBe('succeeded');
+    });
+
+    test("two extension hosts (a reload's old one lingers): R's job runs once, and both list it", async () => {
+        const storage = path.join(root, 's5');
+        const sessionDir = path.join(root, 'sessB');
+        fs.mkdirSync(path.join(sessionDir, 'jobs'), { recursive: true });
+        process.env.FAKE_MODE = 'ok';
+        const count = path.join(root, 'runs-s5');
+        process.env.FAKE_COUNT = count;
+        try {
+            const sessions = [{ name: 'B', dir: sessionDir, rBinary: rBin }];
+            const old = harness(storage, sessions).service;
+            const live = harness(storage, sessions).service;
+            const run = { type: 'run', id: 'run-2', path: script, name: 'Twice?', workingDir: root, exportEnv: '', importFile: '', time: Date.now() };
+            fs.writeFileSync(path.join(sessionDir, 'jobs', 'events.jsonl'), JSON.stringify(run) + '\n');
+            await old.poll(); // the old host claims it first
+            expect(await until(live, () => live.jobs.get('run-2')?.state === 'succeeded')).toBe(true);
+            expect(await until(old, () => old.jobs.get('run-2')?.state === 'succeeded')).toBe(true);
+            expect(fs.readFileSync(count, 'utf8').trim().split('\n')).toEqual(['run']);
+        } finally {
+            delete process.env.FAKE_COUNT;
+        }
     });
 });

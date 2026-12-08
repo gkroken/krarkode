@@ -108,12 +108,12 @@ class JobTerminal implements vscode.Pseudoterminal {
 }
 
 /** Runs R code in a session through the sidecar, silently (nothing in the Console). */
-export function runSilently(host: JobsViewHost, connectionFile: string, code: string): Promise<void> {
+export function runSilently(host: JobsViewHost, connectionFile: string, code: string, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
         execFile(
             host.sidecarPath(),
             ['execute', '--connection-file', connectionFile, '--code', Buffer.from(code).toString('base64'), '--code-base64', '--wait-for-idle', '--silent', '--timeout-ms', '600000'],
-            { env: host.sidecarEnv(), timeout: 620_000 },
+            { env: host.sidecarEnv(), timeout: 620_000, signal },
             (err, _stdout, stderr) => (err ? reject(new Error(stderr.trim().split('\n').pop() || err.message)) : resolve()),
         );
     });
@@ -201,14 +201,36 @@ export function registerJobs(context: vscode.ExtensionContext, service: JobsServ
                 const sessionsJobs = path.join(session.dir, 'jobs');
                 fs.mkdirSync(sessionsJobs, { recursive: true });
                 importFile = path.join(sessionsJobs, `import-${Date.now()}.RData`);
-                try {
-                    await runSilently(
-                        host,
-                        path.join(session.dir, 'connection.json'),
-                        `local(suppressWarnings(save(list = ls(globalenv(), all.names = TRUE), envir = globalenv(), file = ${rString(importFile)})))`,
-                    );
-                } catch (err) {
-                    host.log(`Jobs: copying the global environment failed: ${(err as Error).message}`);
+                // R copies them when it is next idle: say so, and let it be cancelled
+                // (krarkode-7862e5a-N1). A cancelled copy still runs once R is free; its
+                // file is then unused.
+                const file = importFile;
+                const cancelled = await vscode.window.withProgress(
+                    {
+                        location: vscode.ProgressLocation.Notification,
+                        title: `Copying ${session.name}'s global environment for the job (once R is idle)…`,
+                        cancellable: true,
+                    },
+                    async (_progress, token) => {
+                        const abort = new AbortController();
+                        const sub = token.onCancellationRequested(() => abort.abort());
+                        try {
+                            await runSilently(
+                                host,
+                                path.join(session.dir, 'connection.json'),
+                                `local(suppressWarnings(save(list = ls(globalenv(), all.names = TRUE), envir = globalenv(), file = ${rString(file)})))`,
+                                abort.signal,
+                            );
+                        } catch (err) {
+                            host.log(`Jobs: copying the global environment failed: ${(err as Error).message}`);
+                        } finally {
+                            sub.dispose();
+                        }
+                        return token.isCancellationRequested;
+                    },
+                );
+                if (cancelled) {
+                    return;
                 }
                 if (!fs.existsSync(importFile)) {
                     void vscode.window.showErrorMessage(`Could not copy ${session.name}'s global environment for the job (is R busy?).`);

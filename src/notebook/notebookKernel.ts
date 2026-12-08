@@ -83,6 +83,8 @@ export class NotebookKernel {
     private constructor(
         private readonly dir: string,
         private readonly log: (message: string) => void,
+        /** The kernel's connection file (Variables follows the notebook through it). */
+        readonly connectionFile: string,
     ) {}
 
     static async start(
@@ -92,7 +94,7 @@ export class NotebookKernel {
         log: (message: string) => void,
     ): Promise<NotebookKernel> {
         const { dir, file } = await writeConnectionFile();
-        const kernel = new NotebookKernel(dir, log);
+        const kernel = new NotebookKernel(dir, log, file);
         const fill = (arg: string) => arg.replace('{connectionFile}', file).replace('{dir}', dir);
         const child = cp.spawn(launch.command, launch.args.map(fill), {
             cwd: launch.cwd,

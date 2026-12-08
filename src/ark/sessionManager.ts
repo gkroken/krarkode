@@ -16,7 +16,7 @@ import { dedent, nextStatementLine, pythonStatementAt } from '../python/pythonSt
 import { findPythonInterpreter, hasIpykernel, installIpykernel, pythonKernelCommand, pythonStartupScript } from '../python/pythonKernel';
 import type { CodeLocation } from '../console/replClient';
 import { getExtensionContext } from '../context';
-import { describeInstall, preferredInstall, renvRVersion } from '../rVersions';
+import { chosenRStore, describeInstall, preferredInstall, readChosenR, renvRVersion, writeChosenR } from '../rVersions';
 
 type ArkKernelStatus = 'idle' | 'busy' | 'starting' | 'reconnecting' | 'unknown';
 
@@ -856,25 +856,18 @@ export class ArkSessionManager {
      * Collect R binary candidates and present a QuickPick if multiple are available.
      * Returns the selected R binary path, or undefined if cancelled / none found.
      */
-    /** The file keeping this project's R (workspace storage: on the server, not in the browser). */
-    private chosenRFile(): string {
-        const ctx = getExtensionContext();
-        return path.join((ctx.storageUri ?? ctx.globalStorageUri).fsPath, 'r-version.json');
+    /** The project the chosen R belongs to: the first folder open, '' for none. */
+    private chosenRKey(): string {
+        return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
     }
 
     private chosenR(): string | undefined {
-        try {
-            const v = (JSON.parse(fs.readFileSync(this.chosenRFile(), 'utf8')) as { rBinaryPath?: unknown }).rBinaryPath;
-            return typeof v === 'string' ? v : undefined;
-        } catch {
-            return undefined;
-        }
+        return readChosenR(chosenRStore(), this.chosenRKey());
     }
 
     private setChosenR(rBinaryPath: string): void {
         try {
-            fs.mkdirSync(path.dirname(this.chosenRFile()), { recursive: true });
-            fs.writeFileSync(this.chosenRFile(), JSON.stringify({ rBinaryPath }));
+            writeChosenR(chosenRStore(), this.chosenRKey(), rBinaryPath);
         } catch (err) {
             this.outputChannel.appendLine(`Could not keep the chosen R: ${(err as Error).message}`);
         }
@@ -917,6 +910,11 @@ export class ArkSessionManager {
         }
         this.outputChannel.appendLine(`R for a new session: ${preferred.install.rBinaryPath} (R ${version}, ${preferred.why})`);
         return preferred.install.rBinaryPath;
+    }
+
+    /** The R a new session starts, without asking or telling (notebooks use it too). */
+    async preferredRBinary(): Promise<string | undefined> {
+        return this.selectRBinary(true);
     }
 
     /** The R versions as quick-pick items: which is running, chosen, or in renv.lock. */

@@ -8,11 +8,45 @@ export class VariablesManager implements vscode.WebviewViewProvider, vscode.Disp
     private _view?: vscode.WebviewView;
     private readonly disposables: vscode.Disposable[] = [];
 
+    /** The service shown: the Console session's, or the active notebook's kernel's. */
+    private _service: VariablesService;
+    private _description: string | undefined;
+
     constructor(
         private readonly _extensionUri: vscode.Uri,
-        private readonly _service: VariablesService,
+        service: VariablesService,
     ) {
-        this.disposables.push(_service.onDidReceiveUpdate((e) => this.updateView(e)));
+        this._service = service;
+        this.addSource(service);
+    }
+
+    /** Another source of variables (a notebook's kernel); shown once setSource picks it. */
+    public addSource(service: VariablesService): void {
+        this.disposables.push(
+            service.onDidReceiveUpdate((e) => {
+                if (service === this._service) {
+                    this.updateView(e);
+                }
+            }),
+        );
+    }
+
+    /**
+     * Shows another source's variables, as Positron's Variables follows the foreground
+     * session: a notebook's while it is the active editor, else the Console's session.
+     * `description` names it in the view's title ("analysis.ipynb").
+     */
+    public setSource(service: VariablesService, description?: string): void {
+        this._description = description;
+        if (this._view) {
+            this._view.description = description;
+        }
+        if (service === this._service) {
+            return;
+        }
+        this._service = service;
+        this.updateView({ method: 'connection', params: { connected: service.isConnected() } });
+        service.refresh();
     }
 
     public resolveWebviewView(
@@ -21,6 +55,7 @@ export class VariablesManager implements vscode.WebviewViewProvider, vscode.Disp
         _token: vscode.CancellationToken,
     ) {
         this._view = webviewView;
+        webviewView.description = this._description;
 
         webviewView.webview.options = {
             enableScripts: true,

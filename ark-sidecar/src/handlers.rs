@@ -98,8 +98,9 @@ pub(crate) async fn run_plot_watcher(
     connection: &runtimelib::ConnectionInfo,
     session_id: &str,
     log_handle: LogReloadHandle,
+    variables_only: bool,
 ) -> Result<()> {
-    info!(mode = "watch_plot", "Sidecar: starting mode");
+    info!(mode = "watch_plot", variables_only, "Sidecar: starting mode");
     let mut iopub = create_client_iopub_connection(connection, "", session_id)
         .await
         .context("Failed to connect iopub")?;
@@ -112,25 +113,29 @@ pub(crate) async fn run_plot_watcher(
         warn!(error = %err, "Sidecar: no kernel_info reply; opening comms anyway");
     }
 
-    // Open the help comm so Ark can serve help pages
-    let help_comm_id = Uuid::new_v4().to_string();
-    send_help_comm_open(&mut shell, &help_comm_id).await?;
-    emit_event(SidecarEvent::HelpCommOpen {
-        comm_id: help_comm_id.clone(),
-        target_name: HELP_COMM_TARGET.to_string(),
-        data: None,
-    });
-    info!(comm_id = %help_comm_id, "Sidecar: sent help comm_open");
+    // A notebook's kernel: Variables (and Data Explorer) only. It has no UI comm of
+    // its own (its plots go to its cells); this leaves it that way, and opens no help.
+    if !variables_only {
+        // Open the help comm so Ark can serve help pages
+        let help_comm_id = Uuid::new_v4().to_string();
+        send_help_comm_open(&mut shell, &help_comm_id).await?;
+        emit_event(SidecarEvent::HelpCommOpen {
+            comm_id: help_comm_id.clone(),
+            target_name: HELP_COMM_TARGET.to_string(),
+            data: None,
+        });
+        info!(comm_id = %help_comm_id, "Sidecar: sent help comm_open");
 
-    // Open the UI comm so Ark knows the UI is connected (enables dynamic plots)
-    let ui_comm_id = Uuid::new_v4().to_string();
-    send_ui_comm_open(&mut shell, &ui_comm_id).await?;
-    emit_event(SidecarEvent::UiCommOpen {
-        comm_id: ui_comm_id.clone(),
-        target_name: UI_COMM_TARGET.to_string(),
-        data: None,
-    });
-    info!(comm_id = %ui_comm_id, "Sidecar: sent UI comm_open");
+        // Open the UI comm so Ark knows the UI is connected (enables dynamic plots)
+        let ui_comm_id = Uuid::new_v4().to_string();
+        send_ui_comm_open(&mut shell, &ui_comm_id).await?;
+        emit_event(SidecarEvent::UiCommOpen {
+            comm_id: ui_comm_id.clone(),
+            target_name: UI_COMM_TARGET.to_string(),
+            data: None,
+        });
+        info!(comm_id = %ui_comm_id, "Sidecar: sent UI comm_open");
+    }
 
     // Open the Variables comm so Ark starts sending variable updates
     let variables_comm_id = Uuid::new_v4().to_string();

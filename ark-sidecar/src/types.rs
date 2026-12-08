@@ -61,6 +61,11 @@ pub(crate) enum Command {
         #[arg(long)]
         connection_file: String,
 
+        /// Only the Variables and Data Explorer comms (a notebook's kernel: no UI comm,
+        /// so its plots stay in its cells, and no help comm)
+        #[arg(long, default_value_t = false)]
+        variables_only: bool,
+
         /// Timeout in milliseconds
         #[arg(long, default_value_t = DEFAULT_TIMEOUT_MS)]
         timeout_ms: u64,

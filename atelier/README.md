@@ -87,6 +87,14 @@ pull requests. The rest is Atelier's own.
     once ("UI comm is not connected"); `readline()` works.
   - Ctrl+Enter runs the cell (VS Code's default would insert a cell), and R's
     Ctrl+Enter to the Console doesn't apply inside a notebook.
+  - Variables shows the notebook's variables while it is the active editor (its name in
+    the view's title), and the Console session's again when a script is in front, as
+    Positron's follows the foreground session. A second sidecar on the notebook's
+    kernel opens only the Variables and Data Explorer comms, so its plots stay in its
+    cells. A Python notebook's ipykernel loads krarkode_ipython for it, as a Python
+    session in the Console does.
+  - An R notebook starts the project's R (R: Select R Version, else renv.lock's, else
+    PATH's), as a new Console session does.
 - **Python sessions in the Console** (`src/python`, the sidecar's `repl --language
   python`), next to R sessions: "+" asks R or Python, or "Krarkode: Create Python
   Session". The kernel is ipykernel, in the Python the Python extension has selected

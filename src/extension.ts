@@ -14,6 +14,7 @@ import { ConnectionsService } from './connections/connectionsService';
 import { registerConnectionsView } from './connections/connectionsTree';
 import { registerDebugger } from './debug/debugSetup';
 import { PackageCommands } from './package/packageCommands';
+import * as crypto from 'crypto';
 import * as path from 'path';
 import { JobsService } from './jobs/jobsService';
 import type { JobSession } from './jobs/jobsService';
@@ -75,9 +76,13 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(htmlViewer);
 
     // Jupyter notebooks run by Ark and ipykernel ("R (Ark)" and "Python" kernels).
-    context.subscriptions.push(
-        new NotebookKernels((message) => getLogger().log('runtime', LogCategory.Core, 'info', message)),
+    const notebookKernels = new NotebookKernels(
+        (message) => getLogger().log('runtime', LogCategory.Core, 'info', message),
+        context.asAbsolutePath(path.join('resources', 'python')),
+        // The project's R, as a new Console session (sessionManager exists by the first run).
+        async () => (await sessionManager?.preferredRBinary()) ?? (await util.getRBinaryPath()),
     );
+    context.subscriptions.push(notebookKernels);
 
     // Create plot manager for display_data plots
     plotManager = new PlotManager(plotBackend);
@@ -198,6 +203,10 @@ export function activate(context: vscode.ExtensionContext): void {
                 helpManager?.closePanel();
             }
             dataExplorerManager?.switchSession(entry?.name);
+            // Another Console session is in front: Variables shows it.
+            if (variablesService) {
+                variablesManager?.setSource(variablesService);
+            }
             // Re-arm the data explorer reopen trigger for the new session
             pendingDataExplorerReopen = true;
         }
@@ -255,7 +264,14 @@ export function activate(context: vscode.ExtensionContext): void {
         log: (message) => jobsLog.appendLine(message),
     };
     const jobs = new JobsService({
-        storageDir: () => (context.storageUri ?? context.globalStorageUri).fsPath,
+        // Global storage, a folder per project: code-server can give a reloaded window a
+        // new workspace storage folder, and a job running across a reload must be found.
+        storageDir: () =>
+            path.join(
+                context.globalStorageUri.fsPath,
+                'projects',
+                crypto.createHash('sha256').update(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '').digest('hex').slice(0, 16),
+            ),
         sessions: jobSessions,
         runSilently: async (session, code) => {
             const s = (await jobSessions()).find((x) => x.name === session);
@@ -486,6 +502,53 @@ export function activate(context: vscode.ExtensionContext): void {
 
     dataExplorerManager = new DataExplorerManager(context.extensionUri, sidecarManager);
     context.subscriptions.push(dataExplorerManager);
+
+    // Variables for notebooks: a second sidecar on the active notebook's kernel, with
+    // only the Variables and Data Explorer comms (its plots stay in its cells). The
+    // Variables view shows it while a notebook is the active editor, as Positron's
+    // follows the foreground session, and the Console session's otherwise.
+    const notebookSidecar = new ArkSidecarManager(
+        () => util.resolveSidecarPath(),
+        () => util.config().get<number>('krarkode.ark.sidecar.timeoutMs') ?? 30000,
+        true,
+    );
+    const notebookVariables = new VariablesService(notebookSidecar);
+    const notebookDataExplorer = new DataExplorerManager(context.extensionUri, notebookSidecar);
+    variablesManager?.addSource(notebookVariables);
+    context.subscriptions.push(
+        notebookSidecar,
+        notebookVariables,
+        notebookDataExplorer,
+        notebookSidecar.onDidOpenDataExplorerComm((e) => notebookDataExplorer.open(e.commId, e.data)),
+    );
+    const showConsoleVariables = () => {
+        if (variablesService) {
+            variablesManager?.setSource(variablesService);
+        }
+    };
+    const followNotebook = async () => {
+        const notebook = vscode.window.activeNotebookEditor?.notebook;
+        const kernel = notebook?.notebookType === 'jupyter-notebook' ? await notebookKernels.connectionFileFor(notebook) : undefined;
+        if (!notebook || !kernel) {
+            if (!notebook) {
+                notebookSidecar.stop();
+            }
+            showConsoleVariables();
+            return;
+        }
+        notebookSidecar.attach(kernel.file);
+        variablesManager?.setSource(notebookVariables, path.basename(notebook.uri.path));
+    };
+    context.subscriptions.push(
+        vscode.window.onDidChangeActiveNotebookEditor(() => void followNotebook()),
+        notebookKernels.onDidChangeKernels(() => void followNotebook()),
+        // A text editor (not a notebook's cell) brings back the Console session's.
+        vscode.window.onDidChangeActiveTextEditor((editor) => {
+            if (editor && editor.document.uri.scheme !== 'vscode-notebook-cell') {
+                showConsoleVariables();
+            }
+        }),
+    );
 
     // Register serializer so VS Code restores data explorer panels on reload
     context.subscriptions.push(

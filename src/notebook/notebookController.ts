@@ -9,6 +9,8 @@
 // kernelspec or language_info, else its cells) decides which kernel starts, and the
 // controller's label follows the active notebook.
 
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import * as util from '../util';
@@ -18,7 +20,7 @@ import { KernelLaunch, NotebookKernel } from './notebookKernel';
 
 const NOTEBOOK_TYPE = 'jupyter-notebook';
 
-type Language = 'r' | 'python';
+export type Language = 'r' | 'python';
 
 /** The notebook's language from its metadata (kernelspec, language_info), if it says. */
 export function notebookLanguage(metadata: Record<string, unknown> | undefined): Language | undefined {
@@ -130,8 +132,17 @@ export class NotebookKernels implements vscode.Disposable {
     /** Per notebook (its URI): its kernel, once started (or starting), and its language. */
     private readonly kernels = new Map<string, { language: Language; kernel: Promise<NotebookKernel> }>();
     private readonly disposables: vscode.Disposable[] = [];
+    /** A notebook's kernel started (ready) or stopped: Variables may follow it. */
+    private readonly changed = new vscode.EventEmitter<void>();
+    readonly onDidChangeKernels = this.changed.event;
 
-    constructor(private readonly log: (message: string) => void) {
+    constructor(
+        private readonly log: (message: string) => void,
+        /** Where krarkode_ipython.py is: a Python notebook's Variables. */
+        private readonly pythonModuleDir?: string,
+        /** The R a new session starts (the project's choice, renv.lock's, else PATH's). */
+        private readonly rBinary: () => Promise<string | undefined> = () => util.getRBinaryPath(),
+    ) {
         this.controller = vscode.notebooks.createNotebookController('krarkode', NOTEBOOK_TYPE, LABELS.python);
         this.controller.supportedLanguages = ['r', 'python'];
         this.controller.supportsExecutionOrder = true;
@@ -191,16 +202,20 @@ export class NotebookKernels implements vscode.Disposable {
                     throw new Error(`ipykernel isn't installed in ${python} (${failed}).`);
                 }
             }
+            // Variables for the notebook, as for a Python session in the Console.
+            const startup = this.pythonModuleDir
+                ? ['--IPKernelApp.exec_files=' + this.pythonStartup(this.pythonModuleDir)]
+                : [];
             return {
                 language,
                 command: python,
-                args: ['-m', 'ipykernel_launcher', '-f', '{connectionFile}'],
+                args: ['-m', 'ipykernel_launcher', '-f', '{connectionFile}', ...startup],
                 env: process.env,
                 cwd,
             };
         }
         const env = { ...process.env };
-        const r = await util.getRBinaryPath();
+        const r = await this.rBinary();
         if (r) {
             const home = (await util.spawnAsync(r, ['RHOME'], { env })).stdout?.trim().split(/\r?\n/).pop();
             if (home) {
@@ -216,6 +231,40 @@ export class NotebookKernels implements vscode.Disposable {
         };
     }
 
+    /** A file ipykernel runs as it starts: loads krarkode_ipython (Variables' comm). */
+    private pythonStartup(moduleDir: string): string {
+        const file = path.join(os.tmpdir(), `krarkode-notebook-${process.pid}.py`);
+        fs.writeFileSync(
+            file,
+            [
+                'def __krarkode_notebook():',
+                '    import sys',
+                '    try:',
+                `        sys.path.append(${JSON.stringify(moduleDir)})`,
+                "        get_ipython().extension_manager.load_extension('krarkode_ipython')",
+                '    except Exception as err:',
+                "        print('krarkode: no Variables for this notebook:', err, file=sys.stderr)",
+                '__krarkode_notebook()',
+                'del __krarkode_notebook',
+                '',
+            ].join('\n'),
+        );
+        return file;
+    }
+
+    /** The connection file of the notebook's kernel, once it is running. */
+    async connectionFileFor(notebook: vscode.NotebookDocument): Promise<{ file: string; language: Language } | undefined> {
+        const running = this.kernels.get(notebook.uri.toString());
+        if (!running) {
+            return undefined;
+        }
+        try {
+            return { file: (await running.kernel).connectionFile, language: running.language };
+        } catch {
+            return undefined;
+        }
+    }
+
     private kernelFor(language: Language, notebook: vscode.NotebookDocument): Promise<NotebookKernel> {
         const key = notebook.uri.toString();
         const existing = this.kernels.get(key);
@@ -229,11 +278,13 @@ export class NotebookKernels implements vscode.Disposable {
                 if (this.kernels.get(key)?.kernel === starting) {
                     this.kernels.delete(key);
                 }
+                this.changed.fire();
                 void vscode.window.showWarningMessage(`The notebook's ${language === 'r' ? 'R' : 'Python'} kernel stopped: ${message}`);
             });
             return kernel;
         })();
         this.kernels.set(key, { language, kernel: starting });
+        void starting.then(() => this.changed.fire(), () => undefined);
         starting.catch(() => {
             if (this.kernels.get(key)?.kernel === starting) {
                 this.kernels.delete(key);
@@ -299,6 +350,7 @@ export class NotebookKernels implements vscode.Disposable {
         const running = this.kernels.get(key);
         this.kernels.delete(key);
         void running?.kernel.then((k) => k.dispose(), () => undefined);
+        this.changed.fire();
     }
 
     /** Restart: stops the active notebook's kernel and starts a new one, as Jupyter does. */
@@ -328,6 +380,7 @@ export class NotebookKernels implements vscode.Disposable {
             void running.kernel.then((k) => k.dispose(), () => undefined);
         }
         this.kernels.clear();
+        this.changed.dispose();
         for (const d of this.disposables) {
             d.dispose();
         }
