@@ -159,6 +159,9 @@ export function registerJobs(context: vscode.ExtensionContext, service: JobsServ
 
     const sourceAsJob = async (uri?: vscode.Uri) => {
         const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
+        // Each step up to the options list is logged (info): when the list doesn't show,
+        // the log says how far the command got (atelier-a0f3118-N1).
+        host.log(`Jobs: Source as Background Job: ${target?.fsPath ?? 'no editor'}`);
         if (!target || target.scheme !== 'file' || !/\.r$/i.test(target.fsPath)) {
             void vscode.window.showWarningMessage('Source as Background Job runs an R script (.R): open one first.');
             return;
@@ -168,7 +171,9 @@ export function registerJobs(context: vscode.ExtensionContext, service: JobsServ
             await doc.save();
         }
         const session = await host.activeSession();
+        host.log(`Jobs: the Console's session: ${session?.name ?? 'none'}`);
         const rBinary = session?.rBinary ?? (await host.rBinary());
+        host.log(`Jobs: the job's R: ${rBinary ?? 'none'}`);
         if (!rBinary) {
             void vscode.window.showErrorMessage('No R found to run the job.');
             return;

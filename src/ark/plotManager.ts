@@ -410,9 +410,10 @@ export class PlotManager implements vscode.Disposable {
         const plot = this.plots[this.currentIndex];
         const ext = plot.mimeType === 'image/svg+xml' ? 'svg' : 'png';
 
-        const tempDir = path.join(os.tmpdir(), 'krarkode-plots');
-        await fs.promises.mkdir(tempDir, { recursive: true });
-        const tempFile = path.join(tempDir, `plot-${Date.now()}.${ext}`);
+        // A private folder (mkdtemp), not a shared /tmp/krarkode-plots another user could
+        // make first and fill with symlinks (as krarkode-2956833-F1).
+        const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'krarkode-plot-'));
+        const tempFile = path.join(tempDir, `plot.${ext}`);
 
         const buffer = Buffer.from(plot.base64Data, 'base64');
         await fs.promises.writeFile(tempFile, buffer);

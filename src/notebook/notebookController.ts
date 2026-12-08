@@ -231,9 +231,20 @@ export class NotebookKernels implements vscode.Disposable {
         };
     }
 
-    /** A file ipykernel runs as it starts: loads krarkode_ipython (Variables' comm). */
+    /** A private folder (mkdtemp, 0700) for the startup file; removed on dispose. */
+    private startupDir: string | undefined;
+
+    /**
+     * A file ipykernel runs as it starts: loads krarkode_ipython (Variables' comm). In a
+     * folder of its own, made with mkdtemp, never a predictable name in the shared /tmp
+     * (krarkode-2956833-F1): another user could create it first, or rewrite it.
+     */
     private pythonStartup(moduleDir: string): string {
-        const file = path.join(os.tmpdir(), `krarkode-notebook-${process.pid}.py`);
+        if (!this.startupDir || !fs.existsSync(this.startupDir)) {
+            this.startupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'krarkode-notebook-'));
+        }
+        const file = path.join(this.startupDir, 'startup.py');
+        fs.rmSync(file, { force: true });
         fs.writeFileSync(
             file,
             [
@@ -248,6 +259,7 @@ export class NotebookKernels implements vscode.Disposable {
                 'del __krarkode_notebook',
                 '',
             ].join('\n'),
+            { flag: 'wx', mode: 0o600 },
         );
         return file;
     }
@@ -380,6 +392,9 @@ export class NotebookKernels implements vscode.Disposable {
             void running.kernel.then((k) => k.dispose(), () => undefined);
         }
         this.kernels.clear();
+        if (this.startupDir) {
+            fs.rmSync(this.startupDir, { recursive: true, force: true });
+        }
         this.changed.dispose();
         for (const d of this.disposables) {
             d.dispose();
