@@ -78,10 +78,12 @@ jobs:
     strategy:
       # The atelier branch only ships linux-x64 (see release.yml) and is pushed
       # together with master at the same commit, so it skips the macOS targets.
-      # Hosted macOS runners are capacity-constrained: four macOS jobs per release
-      # push left some unacquired for 15 minutes and GitHub cancelled them.
+      # Both darwin targets build on Intel runners: the macOS arm64 pool behind
+      # macos-latest is capacity-constrained, and jobs left unacquired for 15
+      # minutes were cancelled. The sidecar is cross-compiled via --target
+      # (stage-sidecar.mjs), so darwin-arm64 builds fine on x86_64.
       matrix:
-        include: ${{ fromJSON(github.ref == 'refs/heads/atelier' && '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"}]' || '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"macos-latest","target":"darwin-x64"},{"os":"macos-latest","target":"darwin-arm64"}]') }}
+        include: ${{ fromJSON(github.ref == 'refs/heads/atelier' && '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"}]' || '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"macos-15-intel","target":"darwin-x64"},{"os":"macos-15-intel","target":"darwin-arm64"}]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
