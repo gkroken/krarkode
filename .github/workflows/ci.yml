@@ -76,16 +76,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: [lint, typecheck, build, test]
     strategy:
+      # The atelier branch only ships linux-x64 (see release.yml) and is pushed
+      # together with master at the same commit, so it skips the macOS targets.
+      # Hosted macOS runners are capacity-constrained: four macOS jobs per release
+      # push left some unacquired for 15 minutes and GitHub cancelled them.
       matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x64
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-          - os: macos-latest
-            target: darwin-x64
-          - os: macos-latest
-            target: darwin-arm64
+        include: ${{ fromJSON(github.ref == 'refs/heads/atelier' && '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"}]' || '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"macos-latest","target":"darwin-x64"},{"os":"macos-latest","target":"darwin-arm64"}]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
