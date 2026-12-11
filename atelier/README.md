@@ -224,3 +224,12 @@ pull requests. The rest is Atelier's own.
   installed, else the first of the setting, pixi and PATH, and says once when
   `renv.lock` asks for an R that isn't there. The choice is in the workspace's storage
   in the home folder, so another browser or a resumed session starts the same R.
+- **Alongside the R extension** (`src/rExtension.ts`, `resources/vscode-r-keybindings.json`).
+  krarkode binds vscode-R's run keys for the commands both have (Alt+Enter keeps the
+  cursor on the line, Ctrl+Shift+Enter sources with echo, Ctrl+Alt+B and Ctrl+Alt+E run
+  from the start of the file or to its end) and splits words in R files where vscode-R
+  does. Where both extensions bind a key, VS Code picks either, so with vscode-R installed
+  krarkode says so once and offers to copy the keybindings that leave those keys to
+  krarkode (paste them into Keyboard Shortcuts (JSON)), or to turn off vscode-R's language
+  server. `krarkode.warnAboutRExtension: false` turns the notice off, for a site that
+  sets the keybindings itself.

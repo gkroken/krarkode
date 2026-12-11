@@ -15,6 +15,7 @@ import { registerConnectionsView } from './connections/connectionsTree';
 import { registerDebugger } from './debug/debugSetup';
 import { PackageCommands } from './package/packageCommands';
 import * as crypto from 'crypto';
+import { noticeRExtension } from './rExtension';
 import * as path from 'path';
 import { JobsService } from './jobs/jobsService';
 import type { JobSession } from './jobs/jobsService';
@@ -294,6 +295,7 @@ export function activate(context: vscode.ExtensionContext): void {
         reveal: () => void vscode.commands.executeCommand('krarkodeJobs.focus', { preserveFocus: true }),
     });
     registerJobs(context, jobs, jobsViewHost);
+    void noticeRExtension(context);
     jobs.start();
     context.subscriptions.push(jobs);
 

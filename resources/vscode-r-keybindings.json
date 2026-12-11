@@ -1,0 +1,8 @@
+[
+  { "key": "ctrl+enter", "command": "-r.runSelection" },
+  { "key": "ctrl+shift+s", "command": "-r.runSource" },
+  { "key": "alt+enter", "command": "-r.runSelectionRetainCursor" },
+  { "key": "ctrl+shift+enter", "command": "-r.runSourcewithEcho" },
+  { "key": "ctrl+alt+b", "command": "-r.runFromBeginningToLine" },
+  { "key": "ctrl+alt+e", "command": "-r.runFromLineToEnd" }
+]

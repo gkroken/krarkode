@@ -2,7 +2,7 @@
   "name": "krarkode-atelier",
   "displayName": "krarkode (Atelier fork)",
   "description": "Ark-focused VS Code extension (Atelier's fork of TTTPOB/krarkode)",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "license": "MIT",
   "author": "TTTPOB",
   "publisher": "gkroken",
@@ -619,6 +619,11 @@
           ],
           "scope": "window",
           "markdownDescription": "Log level for the Krarkode Sidecar output channel (sidecar process events and stderr)."
+        },
+        "krarkode.warnAboutRExtension": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Once, when the R extension (vscode-R) is installed too: say that both bind Ctrl+Enter and krarkode's other run keys in R files (VS Code then picks either), and offer to open your keyboard shortcuts with the lines that leave those keys to krarkode, and to turn off vscode-R's language server. A site that sets the keybindings itself turns this off."
         }
       }
     },
@@ -1017,6 +1022,26 @@
         "key": "ctrl+shift+b",
         "command": "krarkode.package.install",
         "when": "krarkode.isRPackage && (editorTextFocus || focusedView == krarkodeConsole)"
+      },
+      {
+        "command": "krarkode.runSelectionRetainCursor",
+        "key": "alt+enter",
+        "when": "editorTextFocus && editorLangId == r && !notebookEditorFocused"
+      },
+      {
+        "command": "krarkode.runSourceWithEcho",
+        "key": "ctrl+shift+enter",
+        "when": "editorTextFocus && editorLangId == r && !notebookEditorFocused"
+      },
+      {
+        "command": "krarkode.runFromBeginningToLine",
+        "key": "ctrl+alt+b",
+        "when": "editorTextFocus && editorLangId == r && !notebookEditorFocused"
+      },
+      {
+        "command": "krarkode.runFromLineToEnd",
+        "key": "ctrl+alt+e",
+        "when": "editorTextFocus && editorLangId == r && !notebookEditorFocused"
       }
     ],
     "submenus": [
@@ -1039,7 +1064,12 @@
           }
         }
       }
-    ]
+    ],
+    "configurationDefaults": {
+      "[r]": {
+        "editor.wordSeparators": "`~!@#$%^&*()-=+[{]}\\|;:'\",<>/"
+      }
+    }
   },
   "scripts": {
     "clean": "pnpm exec rimraf dist",
