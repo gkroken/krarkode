@@ -227,8 +227,8 @@ pull requests. The rest is Atelier's own.
 - **Alongside the R extension** (`src/rExtension.ts`, `resources/vscode-r-keybindings.json`).
   krarkode binds vscode-R's run keys for the commands both have (Alt+Enter keeps the
   cursor on the line, Ctrl+Shift+Enter sources with echo, Ctrl+Alt+B and Ctrl+Alt+E run
-  from the start of the file or to its end) and splits words in R files where vscode-R
-  does. Where both extensions bind a key, VS Code picks either, so with vscode-R installed
+  from the start of the file or to its end; Cmd for Ctrl on a Mac, as vscode-R) and
+  splits words in R files where vscode-R does. Where both extensions bind a key, VS Code picks either, so with vscode-R installed
   krarkode says so once and offers to copy the keybindings that leave those keys to
   krarkode (paste them into Keyboard Shortcuts (JSON)), or to turn off vscode-R's language
   server. `krarkode.warnAboutRExtension: false` turns the notice off, for a site that

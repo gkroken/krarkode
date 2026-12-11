@@ -1,7 +1,8 @@
 // Living alongside the R extension (REditorSupport.r, "vscode-R").
 //
-// Both bind Ctrl+Enter, Ctrl+Shift+S, Alt+Enter, Ctrl+Shift+Enter, Ctrl+Alt+B and
-// Ctrl+Alt+E in R files under the same condition, and VS Code then runs whichever
+// Both bind Ctrl+Enter (in R and R Markdown files), Ctrl+Shift+S, Alt+Enter,
+// Ctrl+Shift+Enter, Ctrl+Alt+B and Ctrl+Alt+E in R files (Cmd for Ctrl on a Mac) under
+// the same condition, and VS Code then runs whichever
 // extension it loaded last: the same line can go to krarkode's Console in one window and
 // to vscode-R's terminal in the next. An extension can't take a key from another, but
 // the user's keybindings can: resources/vscode-r-keybindings.json lists the lines that
@@ -15,10 +16,21 @@ import * as vscode from 'vscode';
 export const R_EXTENSION_IDS = ['REditorSupport.r', 'Ikuyadeu.r'];
 const SHOWN_KEY = 'krarkode.rExtensionNoticeShown';
 
-/** The keybindings that leave the shared keys to krarkode, as JSON lines to paste. */
-export function keybindingsToPaste(extensionPath: string): string {
-    const entries = JSON.parse(fs.readFileSync(path.join(extensionPath, 'resources', 'vscode-r-keybindings.json'), 'utf8')) as unknown[];
-    return entries.map((e) => `    ${JSON.stringify(e)},`).join('\n');
+/**
+ * The keybindings that leave the shared keys to krarkode, as JSON lines to paste. On a
+ * Mac vscode-R binds Cmd where it binds Ctrl elsewhere (Option+Enter is Alt+Enter), so
+ * the lines name Cmd there. The file itself is the Linux and Windows list (Atelier copies
+ * it as it is).
+ */
+export function keybindingsToPaste(extensionPath: string, platform: NodeJS.Platform = process.platform): string {
+    const entries = JSON.parse(fs.readFileSync(path.join(extensionPath, 'resources', 'vscode-r-keybindings.json'), 'utf8')) as Array<{
+        key: string;
+        command: string;
+    }>;
+    return entries
+        .map((e) => (platform === 'darwin' ? { ...e, key: e.key.replace(/\bctrl\b/g, 'cmd') } : e))
+        .map((e) => `    ${JSON.stringify(e)},`)
+        .join('\n');
 }
 
 /** Shows the notice once, if vscode-R is installed and the setting allows it. */
@@ -33,8 +45,9 @@ export async function noticeRExtension(context: vscode.ExtensionContext): Promis
     await context.globalState.update(SHOWN_KEY, true);
     const keys = 'Open Keyboard Shortcuts (JSON)';
     const lsp = "Turn Off vscode-R's Language Server";
+    const mod = process.platform === 'darwin' ? 'Cmd' : 'Ctrl';
     const pick = await vscode.window.showInformationMessage(
-        'The R extension (vscode-R) is installed too. Both bind Ctrl+Enter, Ctrl+Shift+S and other run keys in R files, ' +
+        `The R extension (vscode-R) is installed too. Both bind ${mod}+Enter (in R and R Markdown files), ${mod}+Shift+S and other run keys in R files, ` +
             "so VS Code may send code to vscode-R's terminal instead of krarkode's Console. " +
             'Keyboard Shortcuts (JSON) opens with the lines that leave those keys to krarkode copied, ready to paste. ' +
             "Two language servers also double completions and diagnostics: Ark's knows your session.",
