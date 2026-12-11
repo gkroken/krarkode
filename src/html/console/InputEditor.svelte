@@ -39,6 +39,20 @@
     let draft = '';
     let completions = $state<CompletionItem[]>([]);
     let selected = $state(0);
+    // Where the list opens. The Console is a webview: nothing in it can draw outside
+    // its frame, so the list opens on the side of the input with more room (below, in
+    // a new session whose input is near the top), at most as tall as that room, as
+    // VS Code's own suggest widget does.
+    let below = $state(false);
+    let listMax = $state(0);
+
+    function placeList(): void {
+        const rect = textarea.getBoundingClientRect();
+        const above = rect.top;
+        const under = window.innerHeight - rect.bottom;
+        below = under > above;
+        listMax = Math.max(48, (below ? under : above) - 8);
+    }
 
     const lines = $derived(code.split('\n'));
 
@@ -125,6 +139,9 @@
         if (items.length === 1) {
             accept(items[0]);
         } else {
+            if (items.length > 0) {
+                placeList();
+            }
             completions = items;
             selected = 0;
         }
@@ -225,7 +242,7 @@
             {disabled}
         ></textarea>
         {#if completions.length > 0}
-            <ul class="completions" role="listbox">
+            <ul class="completions" class:below role="listbox" style:max-height="min(14em, {listMax}px)">
                 {#each completions as item, i (i)}
                     <li
                         role="option"
@@ -309,6 +326,11 @@
         color: var(--vscode-editorSuggestWidget-foreground);
         border: 1px solid var(--vscode-editorSuggestWidget-border);
         box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+    }
+    .completions.below {
+        bottom: auto;
+        top: 100%;
+        margin: 2px 0 0;
     }
     .completions li {
         display: flex;

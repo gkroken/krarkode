@@ -47,7 +47,7 @@ fn completion_item_to_suggestion(
 
     Suggestion {
         value: clean_text,
-        description: item.detail.clone(),
+        description: completion_item_description(item),
         style: None,
         extra: None,
         span,
@@ -142,6 +142,16 @@ fn completion_item_sort_key(item: &CompletionItem) -> &str {
         .as_deref()
         .or(item.filter_text.as_deref())
         .unwrap_or(item.label.as_str())
+}
+
+/// What the console shows beside a suggestion: the package (Ark's label details,
+/// `{graphics}`, as Positron shows it), else the item's detail (Ark sets it for some
+/// kinds, a function's only once resolved).
+fn completion_item_description(item: &CompletionItem) -> Option<String> {
+    item.label_details
+        .as_ref()
+        .and_then(|details| details.description.clone())
+        .or_else(|| item.detail.clone())
 }
 
 fn has_package_context(item: &CompletionItem) -> bool {
@@ -734,5 +744,38 @@ mod tests {
             .collect();
 
         assert_eq!(values, vec!["alpha".to_string(), "zebra".to_string()]);
+    }
+
+    #[test]
+    fn describes_a_suggestion_by_its_package_else_its_detail() {
+        let response = CompletionResponse::Array(vec![
+            CompletionItem {
+                label: "hist".to_string(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                label_details: Some(CompletionItemLabelDetails { detail: None, description: Some("{graphics}".to_string()) }),
+                ..Default::default()
+            },
+            CompletionItem {
+                label: "history".to_string(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail: Some("history(...)".to_string()),
+                label_details: Some(CompletionItemLabelDetails { detail: None, description: Some("{utils}".to_string()) }),
+                ..Default::default()
+            },
+            CompletionItem { label: "hist_data".to_string(), detail: Some("Promise".to_string()), ..Default::default() },
+        ]);
+        let mut got: Vec<_> = completion_response_to_suggestions(Some(response), "his", 3)
+            .into_iter()
+            .map(|s| (s.value.trim_end_matches("()").to_string(), s.description))
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                ("hist".to_string(), Some("{graphics}".to_string())),
+                ("hist_data".to_string(), Some("Promise".to_string())),
+                ("history".to_string(), Some("{utils}".to_string())),
+            ]
+        );
     }
 }
