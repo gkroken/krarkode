@@ -230,6 +230,6 @@ pull requests. The rest is Atelier's own.
   from the start of the file or to its end; Cmd for Ctrl on a Mac, as vscode-R) and
   splits words in R files where vscode-R does. Where both extensions bind a key, VS Code picks either, so with vscode-R installed
   krarkode says so once and offers to copy the keybindings that leave those keys to
-  krarkode (paste them into Keyboard Shortcuts (JSON)), or to turn off vscode-R's language
+  krarkode, Ctrl and Mac Cmd both (paste them into Keyboard Shortcuts (JSON)), or to turn off vscode-R's language
   server. `krarkode.warnAboutRExtension: false` turns the notice off, for a site that
   sets the keybindings itself.

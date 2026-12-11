@@ -4,5 +4,10 @@
   { "key": "alt+enter", "command": "-r.runSelectionRetainCursor" },
   { "key": "ctrl+shift+enter", "command": "-r.runSourcewithEcho" },
   { "key": "ctrl+alt+b", "command": "-r.runFromBeginningToLine" },
-  { "key": "ctrl+alt+e", "command": "-r.runFromLineToEnd" }
+  { "key": "ctrl+alt+e", "command": "-r.runFromLineToEnd" },
+  { "key": "cmd+enter", "command": "-r.runSelection" },
+  { "key": "cmd+shift+s", "command": "-r.runSource" },
+  { "key": "cmd+shift+enter", "command": "-r.runSourcewithEcho" },
+  { "key": "cmd+alt+b", "command": "-r.runFromBeginningToLine" },
+  { "key": "cmd+alt+e", "command": "-r.runFromLineToEnd" }
 ]
