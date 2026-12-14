@@ -792,13 +792,10 @@ export class ArkSessionManager {
                     lastAttachedAt: nowIso(),
                 };
 
-                progress.report({ message: 'Waiting for kernel announce…' });
-                // Try to get PID from startup announce
-                const payload = await this.waitForAnnounce(announceFile, 5000);
-                if (payload?.pid) {
-                    entry.pid = payload.pid;
-                }
-
+                // Connect at once; the PID comes from the announce file later (the
+                // watcher below). Ark starts R only once a client subscribes to its
+                // IOPub, and R's startup script writes the announce file, so waiting
+                // for that file first held every new session until the wait gave up.
                 progress.report({ message: 'Connecting…' });
                 await sessionRegistry.upsertSessionValidated(entry);
                 await this.revealSessionViews();
@@ -811,10 +808,8 @@ export class ArkSessionManager {
                 this.kernelStatus = 'starting';
                 this.updateStatusBar(entry);
 
-                // If PID wasn't captured during initial announce wait, watch for it via inotify
-                if (!entry.pid) {
-                    this.watchForAnnouncePid(entry, announceFile);
-                }
+                // The PID, once the kernel's startup script announces it (inotify).
+                this.watchForAnnouncePid(entry, announceFile);
             },
         );
     }
@@ -1239,7 +1234,7 @@ export class ArkSessionManager {
             });
         }, timeoutMs);
 
-        // Edge case: file may have appeared between waitForAnnounce timeout and watcher setup
+        // The file may already be there when the watcher starts (a fast kernel)
         if (fs.existsSync(announceFile)) {
             void onFileDetected();
         }
