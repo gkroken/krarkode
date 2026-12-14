@@ -1,6 +1,8 @@
 // Messages between the Console view (this webview) and the extension
 // (src/console/consoleView.ts). Shared by both sides.
 
+import type { PairSettings } from './pairs';
+
 /** One entry in a session's transcript. */
 export type TranscriptItem =
     /** prompt: the kernel's prompt when the code was run, if not the usual one. */
@@ -45,6 +47,8 @@ export type ToView =
           prompt?: string;
           /** Nothing has been typed in the active session yet (it was just started). */
           fresh?: boolean;
+          /** VS Code's auto-closing settings for the active session's language. */
+          pairs?: PairSettings;
       }
     | { type: 'transcript'; session: string; items: TranscriptItem[] }
     | { type: 'ops'; session: string; ops: TranscriptOp[] }

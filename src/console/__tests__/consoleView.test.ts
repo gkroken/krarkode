@@ -1,8 +1,16 @@
 import { describe, expect, test, vi } from 'vitest';
 
+// editor.* settings by language, for the Console's auto-closing pairs.
+const editorSettings: Record<string, Record<string, unknown>> = {};
 vi.mock('vscode', () => ({
     commands: { executeCommand: vi.fn() },
     Uri: { joinPath: vi.fn() },
+    workspace: {
+        getConfiguration: vi.fn((_section: string, scope?: { languageId?: string }) => ({
+            get: (key: string) => editorSettings[scope?.languageId ?? '']?.[key],
+        })),
+        onDidChangeConfiguration: vi.fn(() => ({ dispose: vi.fn() })),
+    },
 }));
 
 const spawnRepl = vi.fn();
@@ -74,5 +82,21 @@ describe('ConsoleView starting a Python session', () => {
         const session = { name: 'Python', attach: vi.fn(), info: vi.fn() };
         await (v as any).connect(session);
         expect(spawnRepl.mock.calls[0][3]).toBe('python');
+    });
+});
+
+describe("ConsoleView's auto-closing pairs", () => {
+    test("follow VS Code's editor settings for the active session's language", () => {
+        editorSettings.r = { autoClosingBrackets: 'never', autoClosingQuotes: 'bogus' };
+        const v = new ConsoleView({ workspaceState: { get: vi.fn(), update: vi.fn() } } as any, {} as ConsoleHost);
+        const post = vi.spyOn(v as any, 'post').mockImplementation(() => undefined);
+        (v as any).sendState();
+        expect((post.mock.calls[0][0] as { pairs: unknown }).pairs).toEqual({
+            brackets: 'never',
+            quotes: 'languageDefined',
+            surround: 'languageDefined',
+            deletePair: 'auto',
+        });
+        delete editorSettings.r;
     });
 });

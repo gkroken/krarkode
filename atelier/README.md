@@ -35,7 +35,9 @@ pull requests. The rest is Atelier's own.
 - **A Console tab** next to the Terminal, like Positron's (`src/console`,
   `src/html/console`), on the sidecar's `repl` mode: a session picker, new session,
   interrupt, restart, shut down and clear; R-highlighted input with history, Tab
-  completion from Ark and multi-line editing; ANSI colours; `readline()` and password
+  completion from Ark and multi-line editing; brackets and quotes close themselves, as
+  in RStudio and Positron (VS Code's `editor.autoClosingBrackets`, `autoClosingQuotes`,
+  `autoSurround` and `autoClosingDelete` settings apply); ANSI colours; `readline()` and password
   prompts inline; R's own prompt (`Browse[1]>` inside `browser()`); a transcript per
   session that survives a window reload. Interrupt, Restart and input prompts name the
   session's language. The setting

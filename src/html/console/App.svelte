@@ -4,6 +4,7 @@
     import CodeText from './CodeText.svelte';
     import InputEditor from './InputEditor.svelte';
     import { applyOps, draftOnSwitch, promptFor, promptWidth } from './transcript';
+    import { defaultPairSettings, type PairSettings } from './pairs';
     import type { CompletionItem, FromView, SessionStatus, ToView, TranscriptItem } from './protocol';
 
     declare const acquireVsCodeApi: () => {
@@ -22,6 +23,7 @@
     let status = $state<SessionStatus | undefined>(undefined);
     let version = $state<string | undefined>(undefined);
     let prompt = $state<string | undefined>(undefined);
+    let pairs = $state<PairSettings>(defaultPairSettings);
     let queued = $state(0);
     let items = $state<TranscriptItem[]>([]);
     let scroller: HTMLDivElement;
@@ -102,6 +104,7 @@
                 status = message.status;
                 version = message.version;
                 prompt = message.prompt;
+                pairs = message.pairs ?? defaultPairSettings;
                 queued = message.queued;
                 break;
             }
@@ -301,6 +304,7 @@
                     onDraft={saveDraft}
                     {language}
                     {prompt}
+                    {pairs}
                 />
             {/key}
         {/if}

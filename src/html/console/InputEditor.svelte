@@ -5,6 +5,7 @@
     import { pythonIndentAfter } from './pyHighlight';
     import { promptFor, promptWidth } from './transcript';
     import type { CompletionItem } from './protocol';
+    import { defaultPairSettings, deletePair, typePair, type PairEdit, type PairSettings } from './pairs';
 
     interface Props {
         history: string[];
@@ -18,6 +19,8 @@
         language?: ConsoleLanguage;
         /** The kernel's prompt, if not the usual one ("Browse[1]>"). */
         prompt?: string;
+        /** VS Code's auto-closing settings (brackets and quotes). */
+        pairs?: PairSettings;
     }
 
     let {
@@ -31,6 +34,7 @@
         initial = '',
         language = 'r',
         prompt,
+        pairs = defaultPairSettings,
     }: Props = $props();
 
     let code = $state(initial);
@@ -85,6 +89,28 @@
         // Through the textarea itself, so the caret is right at once (keys typed
         // next land after it) and undo works.
         textarea.setRangeText(text, start, end, 'end');
+        code = textarea.value;
+    }
+
+    /** An auto-closing pair's edit, through the textarea itself (only the part that changed). */
+    function applyPair(edit: PairEdit): void {
+        const old = textarea.value;
+        let head = 0;
+        while (head < old.length && head < edit.code.length && old[head] === edit.code[head]) {
+            head++;
+        }
+        let tail = 0;
+        while (
+            tail < old.length - head &&
+            tail < edit.code.length - head &&
+            old[old.length - 1 - tail] === edit.code[edit.code.length - 1 - tail]
+        ) {
+            tail++;
+        }
+        if (old !== edit.code) {
+            textarea.setRangeText(edit.code.slice(head, edit.code.length - tail), head, old.length - tail);
+        }
+        textarea.setSelectionRange(edit.start, edit.end);
         code = textarea.value;
     }
 
@@ -177,6 +203,19 @@
         }
         const start = textarea.selectionStart;
         const end = textarea.selectionEnd;
+        if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+            const edit =
+                event.key === 'Backspace'
+                    ? deletePair(code, start, end, language, pairs)
+                    : event.key.length === 1
+                      ? typePair(code, start, end, event.key, language, pairs)
+                      : undefined;
+            if (edit) {
+                event.preventDefault();
+                applyPair(edit);
+                return;
+            }
+        }
         if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
             event.preventDefault();
             submit();

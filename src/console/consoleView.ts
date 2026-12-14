@@ -4,6 +4,7 @@
 
 import * as vscode from 'vscode';
 import type { FromView, ToView, TranscriptItem, TranscriptOp } from '../html/console/protocol';
+import { defaultPairSettings, type PairSettings } from '../html/console/pairs';
 import { defaultSessionName } from '../atelier';
 import type { SessionLanguage } from '../ark/sessionRegistry';
 import { getNonce } from '../util';
@@ -64,6 +65,12 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
             webviewView.onDidDispose(() => {
                 this.view = undefined;
                 this.viewReady = false;
+            }),
+            vscode.workspace.onDidChangeConfiguration((event) => {
+                const keys = ['autoClosingBrackets', 'autoClosingQuotes', 'autoSurround', 'autoClosingDelete'];
+                if (keys.some((key) => event.affectsConfiguration(`editor.${key}`))) {
+                    this.sendState();
+                }
             }),
         );
     }
@@ -387,7 +394,24 @@ export class ConsoleView implements vscode.WebviewViewProvider, vscode.Disposabl
             queued: session?.queued ?? 0,
             prompt: session?.prompt,
             fresh: session ? !session.items.some((item) => item.kind === 'input') : undefined,
+            pairs: this.pairSettings(this.active ? this.languageOf(this.active) : 'r'),
         });
+    }
+
+    /** VS Code's auto-closing settings for the language, as its editors use them. */
+    private pairSettings(language: SessionLanguage): PairSettings {
+        const editor = vscode.workspace.getConfiguration('editor', { languageId: language });
+        const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+            const value = editor.get<string>(key);
+            return allowed.includes(value as T) ? (value as T) : fallback;
+        };
+        const modes = ['always', 'languageDefined', 'beforeWhitespace', 'never'] as const;
+        return {
+            brackets: pick('autoClosingBrackets', modes, defaultPairSettings.brackets),
+            quotes: pick('autoClosingQuotes', modes, defaultPairSettings.quotes),
+            surround: pick('autoSurround', ['languageDefined', 'quotes', 'brackets', 'never'] as const, defaultPairSettings.surround),
+            deletePair: pick('autoClosingDelete', ['always', 'auto', 'never'] as const, defaultPairSettings.deletePair),
+        };
     }
 
     private post(message: ToView): void {
