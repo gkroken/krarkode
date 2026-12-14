@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { tick } from 'svelte';
+    import { onMount, tick } from 'svelte';
     import CodeText from './CodeText.svelte';
     import { isIncomplete, type ConsoleLanguage } from './highlight';
     import { pythonIndentAfter } from './pyHighlight';
@@ -37,8 +37,22 @@
         pairs = defaultPairSettings,
     }: Props = $props();
 
+    // The textarea holds what is typed; code follows it (oninput), and the code below
+    // changes both together (setValue). No bind:value: its render effect writes code
+    // back into the textarea, and when it ran with code a step behind (machine-speed
+    // typing while state messages arrive) it wiped the line's first character
+    // (krarkode-cfa7964-F1).
     let code = $state(initial);
     let textarea: HTMLTextAreaElement;
+
+    function setValue(value: string): void {
+        textarea.value = value;
+        code = value;
+    }
+
+    onMount(() => {
+        textarea.value = code;
+    });
     let historyIndex = $state(-1);
     let draft = '';
     let completions = $state<CompletionItem[]>([]);
@@ -65,7 +79,7 @@
     }
 
     export function setCode(value: string): void {
-        code = value;
+        setValue(value);
         historyIndex = -1;
         void tick().then(() => {
             textarea.selectionStart = textarea.selectionEnd = code.length;
@@ -136,7 +150,7 @@
             return;
         }
         onSubmit(code);
-        code = '';
+        setValue('');
         historyIndex = -1;
         draft = '';
     }
@@ -154,7 +168,7 @@
             draft = code;
         }
         historyIndex = next === history.length ? -1 : next;
-        code = historyIndex === -1 ? draft : history[historyIndex];
+        setValue(historyIndex === -1 ? draft : history[historyIndex]);
         setCursor(delta < 0 ? code.indexOf('\n') === -1 ? code.length : code.indexOf('\n') : code.length);
         return true;
     }
@@ -174,7 +188,7 @@
     }
 
     function accept(item: CompletionItem): void {
-        code = code.slice(0, item.start) + item.value + code.slice(item.end);
+        setValue(code.slice(0, item.start) + item.value + code.slice(item.end));
         let pos = item.start + item.value.length;
         if (item.value.endsWith('()')) {
             pos -= 1;
@@ -256,7 +270,7 @@
         } else if (event.key === 'Escape') {
             if (code) {
                 event.preventDefault();
-                code = '';
+                setValue('');
                 historyIndex = -1;
             }
         }
@@ -271,7 +285,7 @@
         <pre class="highlight" aria-hidden="true"><CodeText {code} {language} /><br /></pre>
         <textarea
             bind:this={textarea}
-            bind:value={code}
+            oninput={() => (code = textarea.value)}
             onkeydown={onKeydown}
             onblur={() => (completions = [])}
             spellcheck="false"
